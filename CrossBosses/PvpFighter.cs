@@ -312,16 +312,15 @@ internal sealed class PvpFighter : MonoBehaviour
 
 	private void ClampToArena()
 	{
-		if (Space.Right <= Space.Left)
-		{
-			return;
-		}
 		Vector3 pos = transform.position;
-		float minX = Space.Left + 1.0f;
-		float maxX = Space.Right - 1.0f;
 		bool changed = false;
-		if (pos.x < minX) { pos.x = minX; changed = true; }
-		if (pos.x > maxX) { pos.x = maxX; changed = true; }
+		if (Space.Right - Space.Left >= 6f)
+		{
+			float minX = Space.Left + 1.0f;
+			float maxX = Space.Right - 1.0f;
+			if (pos.x < minX) { pos.x = minX; changed = true; }
+			if (pos.x > maxX) { pos.x = maxX; changed = true; }
+		}
 		if (pos.y < Space.Floor - 8f)
 		{
 			pos.y = Space.Floor + 3f;

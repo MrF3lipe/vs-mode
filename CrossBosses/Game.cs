@@ -874,10 +874,16 @@ public class Game : LiveMod
 		yield return LoadFighter(Fighters.Chosen);
 		if (PvpManager.Enabled)
 		{
-			Fighter p2f = PvpManager.P2FighterChoice;
-			if (p2f.Self != null && !p2f.Self.Ready)
+			foreach (Fighter p2f in PvpManager.P2LoadOrder())
 			{
-				yield return Safely(p2f.Self.Load(shelf.transform), delegate(Exception e) { Logger.LogError($"[LocalPvP] P2 {p2f.Name} load failed: {e}"); });
+				if (p2f.Self != null && !p2f.Self.Ready)
+				{
+					yield return Safely(p2f.Self.Load(shelf.transform), delegate(Exception e) { Logger.LogError($"[LocalPvP] P2 {p2f.Name} load failed: {e}"); });
+				}
+				if (PvpManager.ReadyP2() != null && p2f.Self != null && p2f.Self.Ready)
+				{
+					break;
+				}
 			}
 			plan.Guests = Array.Empty<Guest.Who>();
 		}

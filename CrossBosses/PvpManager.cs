@@ -29,11 +29,63 @@ internal static class PvpManager
 			EnsureList();
 			if (playableP2.Count == 0)
 			{
-				return Fighters.Hornet;
+				return Fighters.Lace;
 			}
 			p2Index = ((p2Index % playableP2.Count) + playableP2.Count) % playableP2.Count;
 			return playableP2[p2Index];
 		}
+	}
+
+
+	internal static bool CanBeP2(Fighter f)
+	{
+		if (f == null || f.Self == null)
+		{
+			return false;
+		}
+		if (f.Self is HallowCostume && !OldGame.Here)
+		{
+			return false;
+		}
+		return f.Here;
+	}
+
+	internal static IEnumerable<Fighter> P2LoadOrder()
+	{
+		EnsureList();
+		var seen = new HashSet<Fighter>();
+		Fighter chosen = P2FighterChoice;
+		if (CanBeP2(chosen) && seen.Add(chosen))
+		{
+			yield return chosen;
+		}
+		if (CanBeP2(Fighters.Lace) && seen.Add(Fighters.Lace))
+		{
+			yield return Fighters.Lace;
+		}
+		foreach (Fighter f in playableP2)
+		{
+			if (CanBeP2(f) && seen.Add(f))
+			{
+				yield return f;
+			}
+		}
+		if (Fighters.Hornet.Self != null && seen.Add(Fighters.Hornet))
+		{
+			yield return Fighters.Hornet;
+		}
+	}
+
+	internal static Fighter? ReadyP2()
+	{
+		foreach (Fighter f in P2LoadOrder())
+		{
+			if (f.Self != null && f.Self.Ready)
+			{
+				return f;
+			}
+		}
+		return null;
 	}
 
 	public static void Init(Game g)
@@ -49,10 +101,10 @@ internal static class PvpManager
 		{
 			return;
 		}
-		playableP2 = Fighters.All.Where((Fighter f) => f.Self != null).ToList();
+		playableP2 = Fighters.All.Where(CanBeP2).ToList();
 		if (playableP2.Count == 0)
 		{
-			playableP2.Add(Fighters.Hornet);
+			playableP2.Add(Fighters.Lace);
 		}
 	}
 
@@ -165,33 +217,97 @@ internal static class PvpManager
 			}
 		}
 
-		Fighter f2 = P2FighterChoice;
-		Costume? costume = f2.Self;
-		if (costume == null || !costume.Ready)
+		Fighter wanted = P2FighterChoice;
+		Fighter? f2 = ReadyP2();
+		if (f2 == null)
 		{
-			Game.Log.LogWarning($"[LocalPvP] P2 fighter {f2.Name} costume not ready yet; trying Hornet.");
-			f2 = Fighters.Hornet;
-			costume = f2.Self;
+			Game.Log.LogWarning($"[LocalPvP] P2 fighter {wanted.Name} costume not ready; loading a fallback.");
+			game.StartCoroutine(SpawnWhenReady(room, space));
+			return;
 		}
+		if (f2 != wanted)
+		{
+			Game.Log.LogWarning($"[LocalPvP] P2 fighter {wanted.Name} costume not ready; using {f2.Name}.");
+		}
+		SpawnP2(room, space, f2);
+	}
 
-		if (costume != null && costume.Ready)
+	private static System.Collections.IEnumerator SpawnWhenReady(string room, ArenaSpace space)
+	{
+		float since = Time.unscaledTime;
+		while (Time.unscaledTime - since < 8f && InMatch && P2 == null)
 		{
-			float p2x = (space.Right > space.Left) ? Mathf.Lerp(space.Left, space.Right, 0.75f) : (hero != null ? hero.transform.position.x + 8f : 0f);
-			GameObject go = costume.Stand(f2, new Vector2(p2x, space.Floor + 2.5f), right: false);
-			Shell shell = go.GetComponent<Shell>();
-			PvpFighter pf = go.AddComponent<PvpFighter>();
-			shell.PvpOwner = pf;
-			pf.Setup(shell, f2, p2Input, space);
-			go.SetActive(true);
-			P2 = pf;
-			Game.Log.LogInfo($"[LocalPvP] Spawned P2 {f2.Name} at ({p2x:F1}, {space.Floor + 2.5f:F1}) with {pf.MaxMasks} masks.");
-			Note.Say($"PvP: {Fighters.Now.Name} vs {f2.Name} — ¡A pelear!", 3.5f);
+			Fighter? ready = ReadyP2();
+			if (ready != null)
+			{
+				SpawnP2(room, space, ready);
+				yield break;
+			}
+			yield return null;
 		}
-		else
+		if (InMatch && P2 == null)
 		{
 			Game.Log.LogError("[LocalPvP] Could not spawn P2: no ready costume.");
 			Note.Say("PvP: no se pudo cargar el luchador de P2.", 4f);
 		}
+	}
+
+	private static void SpawnP2(string room, ArenaSpace space, Fighter f2)
+	{
+		Costume costume = f2.Self!;
+		HeroController hero = HeroController.instance;
+		float p1x = hero != null ? hero.transform.position.x : (space.Left + space.Right) * 0.5f;
+		float p2x;
+		if (space.Right - space.Left >= 6f)
+		{
+			p2x = Mathf.Lerp(space.Left, space.Right, 0.75f);
+		}
+		else
+		{
+			p2x = p1x + 5f;
+			if (!HasFloor(p2x, space.Floor))
+			{
+				float left = p1x - 5f;
+				if (HasFloor(left, space.Floor))
+				{
+					p2x = left;
+				}
+			}
+		}
+		float standY = space.Floor + 2.5f;
+		RaycastHit2D groundHit = Physics2D.Raycast(new Vector2(p2x, space.Floor + 6f), Vector2.down, 16f, 256);
+		if (groundHit)
+		{
+			standY = groundHit.point.y + 2.5f;
+		}
+		GameObject go = costume.Stand(f2, new Vector2(p2x, standY), right: false);
+		UnityEngine.SceneManagement.Scene arena = UnityEngine.SceneManagement.SceneManager.GetSceneByName(room);
+		if (arena.IsValid() && arena.isLoaded)
+		{
+			UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, arena);
+		}
+		Shell shell = go.GetComponent<Shell>();
+		PvpFighter pf = go.AddComponent<PvpFighter>();
+		shell.PvpOwner = pf;
+		pf.Setup(shell, f2, p2Input, space);
+		go.SetActive(true);
+		foreach (Renderer renderer in go.GetComponentsInChildren<Renderer>(true))
+		{
+			if (renderer != null && renderer.gameObject.activeSelf)
+			{
+				renderer.enabled = true;
+			}
+		}
+		P2 = pf;
+		Renderer? skin = go.GetComponent<Renderer>();
+		Game.Log.LogInfo($"[LocalPvP] Spawned P2 {f2.Name} at {(Vector2)go.transform.position} (wanted {p2x:F1}, floor {space.Floor:F1}) scene {go.scene.name} active {go.activeInHierarchy} renderer {(skin != null && skin.enabled)} masks {pf.MaxMasks}.");
+		Note.Say($"PvP: {Fighters.Now.Name} vs {f2.Name} — ¡A pelear!", 3.5f);
+	}
+
+	private static bool HasFloor(float x, float floor)
+	{
+		RaycastHit2D hit = Physics2D.Raycast(new Vector2(x, floor + 2f), Vector2.down, 5f, 256);
+		return hit && Mathf.Abs(hit.point.y - floor) < 1.2f;
 	}
 
 	public static void OnArenaLeft()
