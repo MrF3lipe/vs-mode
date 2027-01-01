@@ -46,10 +46,15 @@ internal sealed class PvpHud : MonoBehaviour
 		public tk2dSpriteAnimator? Anim;
 		public Renderer? Rend;
 		public ParticleSystem[] Particles = Array.Empty<ParticleSystem>();
+		public GameObject[] Effects = Array.Empty<GameObject>();
 		public string ClipIdle = "";
 		public string ClipEmpty = "";
 		public string ClipBreak = "";
 		public string ClipRefill = "";
+		public float BreakUntil = -1f;
+		public float RefillUntil = -1f;
+		public bool SettledEmpty;
+		public bool SettledFull;
 	}
 
 	private sealed class SilkChunkSlot
@@ -355,8 +360,60 @@ internal sealed class PvpHud : MonoBehaviour
 				string clipNames = string.Join(",", anim.Library.clips.Where(c => c != null).Select(c => c.name).Take(12));
 				Game.Log.LogInfo($"[LocalPvP] Native mask clips: [{clipNames}] -> idle='{slot.ClipIdle}' empty='{slot.ClipEmpty}' break='{slot.ClipBreak}' refill='{slot.ClipRefill}'");
 			}
+			slot.Effects = CollectMaskEffects(slotTr, anim);
+			if (i == 0)
+			{
+				LogMaskSetup(slot);
+			}
 			masks.Add(slot);
 		}
+	}
+
+	private static GameObject[] CollectMaskEffects(Transform slotTr, tk2dSpriteAnimator? anim)
+	{
+		var effects = new List<GameObject>();
+		foreach (Transform child in slotTr.GetComponentsInChildren<Transform>(true))
+		{
+			if (child == slotTr) continue;
+			if (anim != null && child == anim.transform) continue;
+			string n = child.name;
+			bool named = n.IndexOf("break", StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("splash", StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("particle", StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("effect", StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("spatter", StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("damage", StringComparison.OrdinalIgnoreCase) >= 0
+				|| n.IndexOf("hit", StringComparison.OrdinalIgnoreCase) >= 0;
+			bool particle = child.GetComponent<ParticleSystem>() != null;
+			if (named || particle)
+			{
+				effects.Add(child.gameObject);
+			}
+		}
+		return effects.ToArray();
+	}
+
+	private static void LogMaskSetup(MaskSlot slot)
+	{
+		string wraps = "";
+		if (slot.Anim != null && slot.Anim.Library != null)
+		{
+			string Desc(string name)
+			{
+				if (string.IsNullOrEmpty(name)) return name + ":missing";
+				tk2dSpriteAnimationClip? c = slot.Anim.GetClipByName(name);
+				if (c == null) return name + ":missing";
+				return $"{name}:{c.wrapMode}/{c.frames.Length}f/{c.fps:0}fps";
+			}
+			wraps = string.Join(" ", Desc(slot.ClipIdle), Desc(slot.ClipEmpty), Desc(slot.ClipBreak), Desc(slot.ClipRefill));
+		}
+		var kids = new List<string>();
+		foreach (Transform child in slot.Root.GetComponentsInChildren<Transform>(true))
+		{
+			if (child == slot.Root.transform) continue;
+			kids.Add(child.name + (child.gameObject.activeSelf ? "" : "(off)"));
+		}
+		Game.Log.LogInfo($"[LocalPvP] Mask setup {wraps} particles={slot.Particles.Length} effects={slot.Effects.Length} children=[{string.Join(",", kids)}]");
 	}
 
 	private static T? ReadField<T>(object obj, string fieldName)
@@ -649,67 +706,189 @@ internal sealed class PvpHud : MonoBehaviour
 			}
 		}
 
-		if (cur == lastMasks) return;
-
 		bool first = lastMasks < 0;
+		bool changed = cur != lastMasks;
+		float now = Time.unscaledTime;
+
 		for (int i = 0; i < max; i++)
 		{
 			MaskSlot slot = masks[i];
 			bool isFull = i < cur;
-			if (first)
+
+			if (changed && !first && cur < lastMasks && i >= cur && i < lastMasks)
 			{
-				PlayMaskClip(slot, isFull ? slot.ClipIdle : slot.ClipEmpty, isFull);
+				BeginMaskBreak(slot, now);
+				continue;
 			}
-			else if (cur < lastMasks && i >= cur && i < lastMasks)
+			if (changed && !first && cur > lastMasks && i >= lastMasks && i < cur)
 			{
-				// Newly lost mask -> play real native break animation -> transition to empty
-				PlayMaskTransition(slot, slot.ClipBreak, slot.ClipEmpty, false);
-				foreach (ParticleSystem ps in slot.Particles)
+				BeginMaskRefill(slot, now);
+				continue;
+			}
+
+			if (slot.BreakUntil >= 0f)
+			{
+				if (now < slot.BreakUntil && !isFull)
 				{
-					if ((bool)ps) ps.Play();
+					continue;
+				}
+				SettleEmpty(slot);
+				continue;
+			}
+			if (slot.RefillUntil >= 0f)
+			{
+				if (now < slot.RefillUntil && isFull)
+				{
+					continue;
+				}
+				SettleFull(slot);
+				continue;
+			}
+
+			if (isFull)
+			{
+				if (!slot.SettledFull || first || changed)
+				{
+					SettleFull(slot);
 				}
 			}
-			else if (cur > lastMasks && i >= lastMasks && i < cur)
+			else if (!slot.SettledEmpty || first || changed || EffectsStillOn(slot))
 			{
-				// Newly healed mask -> play real native refill animation -> transition to idle
-				PlayMaskTransition(slot, slot.ClipRefill, slot.ClipIdle, true);
+				SettleEmpty(slot);
 			}
 		}
 		lastMasks = cur;
 	}
 
-	private static void PlayMaskClip(MaskSlot slot, string clip, bool filledFallback)
+	private static bool EffectsStillOn(MaskSlot slot)
 	{
+		foreach (ParticleSystem ps in slot.Particles)
+		{
+			if ((bool)ps && (ps.isPlaying || ps.particleCount > 0)) return true;
+		}
+		foreach (GameObject fx in slot.Effects)
+		{
+			if ((bool)fx && fx.activeSelf) return true;
+		}
+		return false;
+	}
+
+	private static void BeginMaskBreak(MaskSlot slot, float now)
+	{
+		slot.SettledEmpty = false;
+		slot.SettledFull = false;
+		slot.RefillUntil = -1f;
+		SetEffectsActive(slot, true);
 		if (slot.Rend != null) slot.Rend.enabled = true;
-		if (slot.Anim != null && !string.IsNullOrEmpty(clip))
+		float duration = 0.45f;
+		if (slot.Anim != null && !string.IsNullOrEmpty(slot.ClipBreak))
 		{
 			slot.Anim.AnimationCompleted = null;
-			if (slot.Anim.CurrentClip == null || slot.Anim.CurrentClip.name != clip)
+			tk2dSpriteAnimationClip? clip = slot.Anim.GetClipByName(slot.ClipBreak);
+			if (clip != null && clip.frames != null && clip.frames.Length > 0 && clip.fps > 0f)
 			{
-				slot.Anim.Play(clip);
+				duration = Mathf.Clamp(clip.frames.Length / clip.fps, 0.12f, 1.2f);
+			}
+			slot.Anim.PlayFromFrame(slot.ClipBreak, 0);
+		}
+		foreach (ParticleSystem ps in slot.Particles)
+		{
+			if (!(bool)ps) continue;
+			var main = ps.main;
+			main.loop = false;
+			ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+			ps.Play(true);
+		}
+		slot.BreakUntil = now + duration;
+	}
+
+	private static void BeginMaskRefill(MaskSlot slot, float now)
+	{
+		slot.SettledEmpty = false;
+		slot.SettledFull = false;
+		slot.BreakUntil = -1f;
+		StopMaskEffects(slot);
+		if (slot.Rend != null) slot.Rend.enabled = true;
+		float duration = 0.4f;
+		if (slot.Anim != null && !string.IsNullOrEmpty(slot.ClipRefill))
+		{
+			slot.Anim.AnimationCompleted = null;
+			tk2dSpriteAnimationClip? clip = slot.Anim.GetClipByName(slot.ClipRefill);
+			if (clip != null && clip.frames != null && clip.frames.Length > 0 && clip.fps > 0f)
+			{
+				duration = Mathf.Clamp(clip.frames.Length / clip.fps, 0.12f, 1.2f);
+			}
+			slot.Anim.PlayFromFrame(slot.ClipRefill, 0);
+			slot.RefillUntil = now + duration;
+		}
+		else
+		{
+			SettleFull(slot);
+		}
+	}
+
+	private static void SettleEmpty(MaskSlot slot)
+	{
+		slot.BreakUntil = -1f;
+		slot.RefillUntil = -1f;
+		slot.SettledFull = false;
+		StopMaskEffects(slot);
+		ShowClipFrame(slot, slot.ClipEmpty, lastFrame: true, filledFallback: false);
+		slot.SettledEmpty = true;
+	}
+
+	private static void SettleFull(MaskSlot slot)
+	{
+		slot.BreakUntil = -1f;
+		slot.RefillUntil = -1f;
+		slot.SettledEmpty = false;
+		StopMaskEffects(slot);
+		ShowClipFrame(slot, slot.ClipIdle, lastFrame: false, filledFallback: true);
+		slot.SettledFull = true;
+	}
+
+	private static void SetEffectsActive(MaskSlot slot, bool active)
+	{
+		foreach (GameObject fx in slot.Effects)
+		{
+			if ((bool)fx && fx.activeSelf != active) fx.SetActive(active);
+		}
+	}
+
+	private static void StopMaskEffects(MaskSlot slot)
+	{
+		foreach (ParticleSystem ps in slot.Particles)
+		{
+			if (!(bool)ps) continue;
+			ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+		}
+		SetEffectsActive(slot, false);
+	}
+
+	private static void ShowClipFrame(MaskSlot slot, string clipName, bool lastFrame, bool filledFallback)
+	{
+		if (slot.Rend != null) slot.Rend.enabled = true;
+		if (slot.Anim != null && !string.IsNullOrEmpty(clipName))
+		{
+			slot.Anim.AnimationCompleted = null;
+			tk2dSpriteAnimationClip? clip = slot.Anim.GetClipByName(clipName);
+			if (clip != null && clip.frames != null && clip.frames.Length > 0)
+			{
+				int frame = lastFrame ? clip.frames.Length - 1 : 0;
+				slot.Anim.PlayFromFrame(clip, frame);
+				slot.Anim.Stop();
+				tk2dSpriteAnimationFrame f = clip.frames[frame];
+				slot.Anim.SetSprite(f.spriteCollection, f.spriteId);
+			}
+			else
+			{
+				slot.Anim.Play(clipName);
+				slot.Anim.Stop();
 			}
 		}
 		else if (slot.Rend != null)
 		{
 			slot.Rend.enabled = filledFallback;
-		}
-	}
-
-	private static void PlayMaskTransition(MaskSlot slot, string animClip, string endClip, bool endFilled)
-	{
-		if (slot.Rend != null) slot.Rend.enabled = true;
-		if (slot.Anim != null && !string.IsNullOrEmpty(animClip) && animClip != endClip)
-		{
-			slot.Anim.AnimationCompleted = (a, c) =>
-			{
-				a.AnimationCompleted = null;
-				PlayMaskClip(slot, endClip, endFilled);
-			};
-			slot.Anim.PlayFromFrame(animClip, 0);
-		}
-		else
-		{
-			PlayMaskClip(slot, endClip, endFilled);
 		}
 	}
 
