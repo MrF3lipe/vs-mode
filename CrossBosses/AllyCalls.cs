@@ -58,6 +58,10 @@ internal class AllyCalls
 
 	private int lastCalled = -1;
 
+	private int lastCalled2 = -1;
+
+	private readonly List<Slot> p2Slots = new List<Slot>();
+
 	private string known = "?";
 
 	private Fighter? knownFor;
@@ -209,7 +213,7 @@ internal class AllyCalls
 		{
 			return;
 		}
-		foreach (Slot slot2 in Slots)
+		foreach (Slot slot2 in Slots.Concat(p2Slots))
 		{
 			if ((bool)slot2.Out && (Time.time > slot2.Until + 1.5f || (Time.time > slot2.Until && !slot2.Out.Attacking)))
 			{
@@ -221,8 +225,21 @@ internal class AllyCalls
 		{
 			if (Input.GetKeyDown(keys[i].Value.MainKey))
 			{
-				Call(team[i]);
+				Call(team[i], false);
 				return;
+			}
+		}
+		if (PvpManager.Enabled)
+		{
+			List<Slot> team2 = P2Team();
+			KeyCode[] p2keys = { KeyCode.Keypad7, KeyCode.Keypad8, KeyCode.Keypad9 };
+			for (int i = 0; i < team2.Count && i < p2keys.Length; i++)
+			{
+				if (Input.GetKeyDown(p2keys[i]))
+				{
+					Call(team2[i], true);
+					return;
+				}
 			}
 		}
 		if (team.Count != 0 && InputManager.ActiveDevice.LeftStickButton.WasPressed)
@@ -231,7 +248,7 @@ internal class AllyCalls
 				select team[(lastCalled + num + team.Count) % team.Count]).FirstOrDefault((Slot s) => !s.Out && !s.Resting);
 			if (slot != null)
 			{
-				Call(slot);
+				Call(slot, false);
 			}
 		}
 	}
@@ -240,20 +257,48 @@ internal class AllyCalls
 	{
 		if (Active && n >= 1 && n <= Team.Count)
 		{
-			Call(Team[n - 1]);
+			Call(Team[n - 1], false);
 		}
 	}
 
-	private void Call(Slot s)
+	private List<Slot> P2Team()
+	{
+		if (p2Slots.Count == 0)
+		{
+			foreach (Slot slot in Slots)
+			{
+				p2Slots.Add(new Slot { Who = slot.Who });
+			}
+		}
+		List<Slot> mine = new List<Slot>();
+		foreach (Slot chosen in Team)
+		{
+			Slot? copy = p2Slots.FirstOrDefault((Slot s) => s.Who == chosen.Who);
+			if (copy != null)
+			{
+				mine.Add(copy);
+			}
+		}
+		return mine;
+	}
+
+	private void Call(Slot s, bool fromP2)
 	{
 		if (!s.Out && !s.Resting && s.Who.Ready)
 		{
-			lastCalled = Team.IndexOf(s);
-			Bring(s, Time.time + Stay.Value);
+			if (fromP2)
+			{
+				lastCalled2 = P2Team().IndexOf(s);
+			}
+			else
+			{
+				lastCalled = Team.IndexOf(s);
+			}
+			Bring(s, Time.time + Stay.Value, fromP2);
 		}
 	}
 
-	private void Bring(Slot s, float until)
+	private void Bring(Slot s, float until, bool fromP2 = false)
 	{
 		Scene sceneByName = SceneManager.GetSceneByName(room);
 		if (!sceneByName.isLoaded || !HeroController.instance)
@@ -282,6 +327,14 @@ internal class AllyCalls
 				return (fsmName == "Attack Enemies" || fsmName == "Control") ? true : false;
 			});
 			gameObject.SetActive(value: true);
+			if (fromP2 && PvpManager.P2 != null)
+			{
+				PvpSides.Mark(gameObject.transform.root.gameObject, PvpManager.P2);
+				foreach (AllyHit hit in gameObject.GetComponentsInChildren<AllyHit>(true))
+				{
+					hit.FromP2 = true;
+				}
+			}
 			s.Who.Joined(allyGuide.Brain);
 			s.Out = allyGuide;
 			s.Until = until;

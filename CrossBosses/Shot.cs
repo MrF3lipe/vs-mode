@@ -13,6 +13,8 @@ internal class Shot : MonoBehaviour
 
 	private Shell by;
 
+	internal Shell By => by;
+
 	private HeroHit hit;
 
 	private bool back;
@@ -95,6 +97,10 @@ internal class Shot : MonoBehaviour
 		s.left = seconds;
 		s.by = by;
 		s.hit = gameObject.GetComponent<HeroHit>();
+		if (s.hit != null && by != null)
+		{
+			s.hit.PvpOwner = by.PvpOwner;
+		}
 		s.hit.Power = power;
 		s.hit.Fixed = blow;
 		s.hit.Direction = ((speed.x < 0f) ? 180 : 0);

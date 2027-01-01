@@ -2564,6 +2564,8 @@ internal abstract class Shell : MonoBehaviour
 		boxCollider2D.offset = middle;
 		boxCollider2D.size = reach;
 		HeroHit heroHit = harm.AddComponent<HeroHit>();
+		heroHit.PvpOwner = PvpOwner;
+		PvpSides.Claim(gameObject, this);
 		heroHit.Power = power;
 		heroHit.Direction = direction;
 		heroHit.Fixed = Blow;
@@ -2980,6 +2982,8 @@ internal abstract class Shell : MonoBehaviour
 		circleCollider2D.radius = radius;
 		HeroHit heroHit = gameObject.AddComponent<HeroHit>();
 		heroHit.Fixed = Blow;
+		heroHit.PvpOwner = PvpOwner;
+		PvpSides.Claim(gameObject, this);
 		gameObject.SetActive(value: true);
 		heroHit.Power = power;
 		heroHit.Direction = 90f;
@@ -3006,6 +3010,8 @@ internal abstract class Shell : MonoBehaviour
 		boxCollider2D.size = size;
 		HeroHit heroHit = gameObject.AddComponent<HeroHit>();
 		heroHit.Fixed = Blow;
+		heroHit.PvpOwner = PvpOwner;
+		PvpSides.Claim(gameObject, this);
 		gameObject.SetActive(value: true);
 		heroHit.Power = power;
 		heroHit.Direction = 90f;
@@ -3180,6 +3186,7 @@ internal abstract class Shell : MonoBehaviour
 		h.Direction = ((way <= 0) ? 180 : 0);
 		h.Fixed = Blow;
 		h.Of = of;
+		h.PvpOwner = PvpOwner;
 		h.OnHit = (GameObject _) =>
 		{
 			if ((bool)this)

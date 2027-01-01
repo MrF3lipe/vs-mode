@@ -2038,16 +2038,21 @@ public class Game : LiveMod
 					Ground = Guest.Trim(f.Key, Ground, instance.transform.position);
 					Arenas.Fence(SceneManager.GetSceneByName(room), Ground);
 				}
-				if (PvpManager.Enabled)
+				if (PvpManager.Duel)
 				{
 					foreach (HealthManager b in list)
 					{
 						if ((bool)b && b.gameObject.activeSelf) b.gameObject.SetActive(value: false);
 					}
 					PvpManager.OnArenaArrived(room, Ground);
+					allies.Begin(room, Ground, PvpManager.AllyTargets(list));
 				}
 				else
 				{
+					if (PvpManager.Enabled)
+					{
+						PvpManager.OnArenaArrived(room, Ground);
+					}
 					allies.Begin(room, Ground, list);
 				}
 				Arrived = f.Key;
@@ -2160,7 +2165,7 @@ public class Game : LiveMod
 				{
 					over = ((!Guest.Holds && (f.Bosses.All(fallen.Contains) || Native.Noted(f))) ? (over + Time.deltaTime) : 0f);
 				}
-				if (!PvpManager.Enabled && over > (away ? 4f : f.Stay))
+				if (!PvpManager.Duel && over > (away ? 4f : f.Stay))
 				{
 					ReturnHome((away && Guest.Empty) ? "nobody came" : "bosses defeated", (!away || !Guest.Empty) ? Stage.Verdict.Won : Stage.Verdict.None);
 				}
@@ -2266,16 +2271,21 @@ public class Game : LiveMod
 				ArenaSpace ground = arenaSpace;
 				PlayerData.instance.SetHazardRespawn(instance.transform.position, instance.cState.facingRight);
 				stood = instance.transform.position;
-				if (PvpManager.Enabled)
+				if (PvpManager.Duel)
 				{
 					foreach (HealthManager b in bosses)
 					{
 						if ((bool)b && b.gameObject.activeSelf) b.gameObject.SetActive(value: false);
 					}
 					PvpManager.OnArenaArrived(room, ground);
+					allies.Begin(room, ground, PvpManager.AllyTargets(bosses));
 				}
 				else
 				{
+					if (PvpManager.Enabled)
+					{
+						PvpManager.OnArenaArrived(room, ground);
+					}
 					allies.Begin(room, ground, bosses);
 				}
 				Arrived = room;

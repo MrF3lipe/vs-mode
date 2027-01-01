@@ -219,20 +219,61 @@ internal class HeroHit : MonoBehaviour
 		Touch(other);
 	}
 
+	private void ResolveOwner()
+	{
+		if (PvpOwner != null)
+		{
+			return;
+		}
+		PvpMark? mark = GetComponentInParent<PvpMark>();
+		if (mark != null && mark.Owner != null)
+		{
+			PvpOwner = mark.Owner;
+			return;
+		}
+		Shot? shot = GetComponent<Shot>();
+		if (shot != null && shot.By != null && shot.By.PvpOwner != null)
+		{
+			PvpOwner = shot.By.PvpOwner;
+		}
+	}
+
 	private void Touch(Collider2D other)
 	{
+		ResolveOwner();
 		if (PvpOwner != null)
 		{
 			if (other.transform.IsChildOf(PvpOwner.transform))
 			{
 				return;
 			}
-			HeroController hero = other.GetComponentInParent<HeroController>();
-			if (hero != null && hero == HeroController.instance && done.Add(hero.gameObject))
+			if (PvpManager.Coop)
+			{
+				if (other.GetComponentInParent<PvpHurtbox>() != null)
+				{
+					return;
+				}
+				HeroController hero = other.GetComponentInParent<HeroController>();
+				if (hero != null && hero == HeroController.instance)
+				{
+					return;
+				}
+				if ((other.gameObject.layer == 11 || (bool)Armour.Plate(other.gameObject)) && !done.Contains(Whole(other)))
+				{
+					Armour.Add(this, other);
+				}
+				return;
+			}
+			HeroController foe = other.GetComponentInParent<HeroController>();
+			if (foe != null && foe == HeroController.instance && done.Add(foe.gameObject))
 			{
 				PvpManager.HitPlayer1(gameObject, Direction, PvpOwner);
-				OnHit?.Invoke(hero.gameObject);
+				OnHit?.Invoke(foe.gameObject);
 			}
+			return;
+		}
+		if (PvpManager.Coop && other.GetComponentInParent<PvpHurtbox>() != null)
+		{
 			return;
 		}
 		if ((other.gameObject.layer == 11 || (bool)Armour.Plate(other.gameObject)) && !done.Contains(Whole(other)))

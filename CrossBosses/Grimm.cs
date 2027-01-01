@@ -672,6 +672,8 @@ internal class Grimm : Shell
 		boxCollider2D.isTrigger = true;
 		boxCollider2D.size = new Vector2(Mathf.Abs(a.x - b.x) + 1f, 1.3f);
 		HeroHit h = go.AddComponent<HeroHit>();
+			h.PvpOwner = PvpOwner;
+			PvpSides.Claim(go, this);
 		h.Fixed = Blow;
 		go.SetActive(value: true);
 		h.Power = 0.25f;

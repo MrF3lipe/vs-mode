@@ -40,6 +40,19 @@ internal static class PvpHurtboxPatch
 		{
 			return false;
 		}
+		if (PvpManager.Coop && hitInstance.Source != null)
+		{
+			PvpMark? mark = hitInstance.Source.GetComponentInParent<PvpMark>();
+			if (mark != null && mark.Owner != null)
+			{
+				return false;
+			}
+			HeroController? hero = hitInstance.Source.GetComponentInParent<HeroController>();
+			if (hero != null && hero == HeroController.instance)
+			{
+				return false;
+			}
+		}
 		__instance.hp = 99999;
 		hurtbox.Owner.TakeHit(hitInstance.Source, hitInstance.Direction);
 		return false;
@@ -521,4 +534,36 @@ internal sealed class PvpFighter : MonoBehaviour
 			Destroy(hurtboxObj);
 		}
 	}
+
+	public void CheckBossContact()
+	{
+		if (Dead || !PvpManager.Coop || hurtboxObj == null)
+		{
+			return;
+		}
+		Collider2D box = hurtboxObj.GetComponent<Collider2D>();
+		if (box == null)
+		{
+			return;
+		}
+		Collider2D[] hits = Physics2D.OverlapBoxAll(box.bounds.center, box.bounds.size, 0f);
+		foreach (Collider2D hit in hits)
+		{
+			if (hit == null)
+			{
+				continue;
+			}
+			DamageHero damager = hit.GetComponent<DamageHero>();
+			if (damager == null)
+			{
+				damager = hit.GetComponentInParent<DamageHero>();
+			}
+			if (damager != null && damager.isActiveAndEnabled && damager.damageDealt > 0)
+			{
+				TakeHit(damager.gameObject, 0f);
+				return;
+			}
+		}
+	}
+
 }

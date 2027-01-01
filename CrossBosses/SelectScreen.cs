@@ -479,7 +479,7 @@ internal class SelectScreen
 				Hint = () => "Duelo local: Jugador 1 contra Jugador 2",
 				Yes = () =>
 				{
-					PvpManager.SetTwoPlayers(true);
+					PvpManager.SetTwoPlayers(true, coop: false);
 					EnsurePvpArena();
 					Go(Step.Fighter, 1);
 				},
@@ -490,6 +490,25 @@ internal class SelectScreen
 				}
 			};
 			spots.Add(m2);
+			Spot m3 = null!;
+			m3 = new Spot
+			{
+				Box = new Rect(width / 2f - 280f, 868f, 560f, 84f),
+				Word = 250f,
+				Off = true,
+				Hint = () => "Jugador 1 y Jugador 2 juntos contra un jefe",
+				Yes = () =>
+				{
+					PvpManager.SetTwoPlayers(true, coop: true);
+					Go(Step.Fighter, 1);
+				},
+				Draw = (Rect r, float on) =>
+				{
+					m3.Word = Paint.Wide("2 Jugadores cooperativo", 42f, big: true) / 2f;
+					Paint.Write(r, "2 Jugadores cooperativo", 42f + 4f * on, TextAnchor.MiddleCenter, 0.72f + 0.28f * on, big: true);
+				}
+			};
+			spots.Add(m3);
 			Row(970f, ("Controles", "Cambiar teclas y botones de Jugador 1 y Jugador 2", OpenControls), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), ("Leave", "Back to the title screen", Leave));
 			at = PvpManager.Enabled ? 1 : 0;
 			break;
@@ -576,7 +595,7 @@ internal class SelectScreen
 		}
 		case Step.Arena:
 		{
-			if (PvpManager.Enabled)
+			if (PvpManager.Duel)
 			{
 				string[] keys2 = Arenas.All.Select(((string Key, string Name) a) => a.Key).Where(Game.Offers).ToArray();
 				Grid(keys2.Length + 1, 8, 172f, (keys2.Length > 23) ? 84 : 100, 700f, (int i, Rect box) => (i >= keys2.Length) ? Lots(box, "Arena al azar", card: true) : GroundPvp(box, keys2[i]), gaps: false);
@@ -610,7 +629,7 @@ internal class SelectScreen
 					Paint.Write(r, "Fight", 80f + 4f * on, TextAnchor.MiddleCenter, 1f, big: true);
 				}
 			});
-			if (!PvpManager.Enabled)
+			if (!PvpManager.Duel)
 			{
 				List<AllyCalls.Slot> team = game.Allies.Team;
 				int num = Mathf.Min(team.Count + 1, 3);
@@ -628,7 +647,7 @@ internal class SelectScreen
 					}
 				});
 			}
-			if (PvpManager.Enabled || Placed)
+			if (PvpManager.Duel || Placed)
 			{
 				string place = Arenas.Name(Plan.Host);
 				float half = Hall.Wide(place) / 2f;
@@ -894,8 +913,15 @@ internal class SelectScreen
 				Lock(ref lockedWho2);
 				shown2 = f;
 				PvpManager.SetP2Fighter(f);
-				EnsurePvpArena();
-				Go(Step.Ready, 1);
+				if (PvpManager.Coop)
+				{
+					Go(Step.Support, 1);
+				}
+				else
+				{
+					EnsurePvpArena();
+					Go(Step.Ready, 1);
+				}
 			},
 			Draw = (Rect r, float on) =>
 			{
@@ -1238,7 +1264,7 @@ internal class SelectScreen
 	{
 		if (step == Step.Ready)
 		{
-			if (PvpManager.Enabled)
+			if (PvpManager.Duel)
 			{
 				string[] valid = Arenas.All.Select(((string Key, string Name) a) => a.Key).Where(Game.Offers).ToArray();
 				if (valid.Length > 0)
@@ -2212,6 +2238,11 @@ internal class SelectScreen
 			Go(Step.Fighter, -1);
 			return;
 		case Step.Support:
+			if (PvpManager.Coop && !aside)
+			{
+				Go(Step.Fighter2, -1);
+				return;
+			}
 			num = ((!aside) ? 1 : 0);
 			break;
 		default:
@@ -2225,7 +2256,7 @@ internal class SelectScreen
 		}
 		Go(step switch
 		{
-			Step.Ready => PvpManager.Enabled ? Step.Fighter2 : Step.Opponent, 
+			Step.Ready => PvpManager.Duel ? Step.Fighter2 : Step.Opponent, 
 			Step.Opponent => Step.Support, 
 			_ => (!flag) ? Step.Ready : Step.Fighter, 
 		}, -1);

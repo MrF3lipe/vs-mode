@@ -634,6 +634,8 @@ internal class Phantom : Shell
 				boxCollider2D.offset = new Vector2(0f, 8.35f);
 				boxCollider2D.size = new Vector2(4.1f, 17.7f);
 				h = go.AddComponent<HeroHit>();
+			h.PvpOwner = PvpOwner;
+			PvpSides.Claim(go, this);
 				h.Fixed = Blow;
 				go.SetActive(value: true);
 				h.Power = 0.8f;

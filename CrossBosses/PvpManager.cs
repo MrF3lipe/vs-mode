@@ -19,6 +19,10 @@ internal static class PvpManager
 	private static Coroutine? endRoutine;
 
 	public static bool Enabled { get; private set; }
+
+	public static bool Coop { get; private set; }
+
+	public static bool Duel => Enabled && !Coop;
 	public static PvpFighter? P2 { get; private set; }
 	public static bool InMatch { get; private set; }
 	public static bool MatchEnded { get; private set; }
@@ -115,9 +119,10 @@ internal static class PvpManager
 		SyncIndexFromConfig();
 	}
 
-	public static void SetTwoPlayers(bool on)
+	public static void SetTwoPlayers(bool on, bool coop = false)
 	{
 		Enabled = on;
+		Coop = on && coop;
 		if (on)
 		{
 			EnsureList();
@@ -209,7 +214,18 @@ internal static class PvpManager
 		{
 			if (Defeat.Now || HeroController.instance.cState.dead || (PlayerData.instance != null && PlayerData.instance.health <= 0))
 			{
-				OnPlayer1Defeated();
+				if (!Coop || P2 == null || P2.Dead)
+				{
+					OnPlayer1Defeated();
+				}
+			}
+		}
+		if (Coop && InMatch && !MatchEnded)
+		{
+			PvpManager.AimBosses();
+			if (P2 != null)
+			{
+				P2.CheckBossContact();
 			}
 		}
 
@@ -217,6 +233,24 @@ internal static class PvpManager
 		{
 			PvpCamera.LateUpdate(HeroController.instance.transform, P2.transform, currentSpace);
 		}
+	}
+
+	public static List<HealthManager> AllyTargets(List<HealthManager> bosses)
+	{
+		List<HealthManager> list = new List<HealthManager>();
+		if (bosses != null)
+		{
+			list.AddRange(bosses);
+		}
+		if (Duel && P2 != null)
+		{
+			HealthManager? hm = P2.GetComponentInChildren<PvpHurtbox>()?.GetComponent<HealthManager>();
+			if (hm != null)
+			{
+				list.Add(hm);
+			}
+		}
+		return list;
 	}
 
 	public static void OnArenaArrived(string room, ArenaSpace space)
@@ -329,6 +363,7 @@ internal static class PvpManager
 		Shell shell = go.GetComponent<Shell>();
 		PvpFighter pf = go.AddComponent<PvpFighter>();
 		shell.PvpOwner = pf;
+		PvpSides.Mark(go, pf);
 		pf.Setup(shell, f2, p2Input, space);
 		go.SetActive(true);
 		shell.PvpReveal();
@@ -410,11 +445,19 @@ internal static class PvpManager
 		{
 			return;
 		}
+		if (Coop)
+		{
+			bool p1Down = Defeat.Now || (HeroController.instance != null && HeroController.instance.cState.dead) || (PlayerData.instance != null && PlayerData.instance.health <= 0);
+			if (!p1Down)
+			{
+				return;
+			}
+		}
 		MatchEnded = true;
-		P1Won = true;
+		P1Won = !Coop;
 		string p1Name = Fighters.Now.Name;
 		string p2Name = P2 != null ? P2.Fighter.Name : P2FighterChoice.Name;
-		WinnerTitle = "¡Gana Jugador 1!";
+		WinnerTitle = Coop ? "Derrota" : "¡Gana Jugador 1!";
 		WinnerSub = $"{p1Name} vence a {p2Name}";
 		EndedAt = Time.unscaledTime;
 		Game.Log.LogInfo($"[LocalPvP] {WinnerTitle} ({WinnerSub})");
@@ -519,4 +562,48 @@ internal static class PvpManager
 			game.LeaveFight(same: VictoryPick == 0);
 		}
 	}
+
+	private static float aimAt;
+
+	internal static void AimBosses()
+	{
+		if (!Coop || P2 == null || HeroController.instance == null || Time.time < aimAt)
+		{
+			return;
+		}
+		aimAt = Time.time + 0.35f;
+		bool p2Alive = !P2.Dead;
+		bool p1Alive = !(Defeat.Now || HeroController.instance.cState.dead || (PlayerData.instance != null && PlayerData.instance.health <= 0));
+		foreach (HealthManager boss in UnityEngine.Object.FindObjectsByType<HealthManager>(FindObjectsSortMode.None))
+		{
+			if (boss == null || boss.GetComponent<PvpHurtbox>() != null || boss.hp <= 0)
+			{
+				continue;
+			}
+			GameObject pick = HeroController.instance.gameObject;
+			if (p2Alive && !p1Alive)
+			{
+				pick = P2.gameObject;
+			}
+			else if (p2Alive && p1Alive)
+			{
+				float d1 = Vector2.Distance(boss.transform.position, HeroController.instance.transform.position);
+				float d2 = Vector2.Distance(boss.transform.position, P2.transform.position);
+				if (d2 < d1)
+				{
+					pick = P2.gameObject;
+				}
+			}
+			foreach (PlayMakerFSM fsm in boss.GetComponents<PlayMakerFSM>())
+			{
+				HutongGames.PlayMaker.FsmGameObject heroObject = fsm.FsmVariables.FindFsmGameObject("Hero Object");
+				if (heroObject != null)
+				{
+					heroObject.Value = pick;
+				}
+			}
+		}
+	}
+
 }
+
