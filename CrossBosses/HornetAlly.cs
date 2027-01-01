@@ -688,10 +688,35 @@ internal class HornetAlly : Shell
 
 	protected override void Attack(AttackDirection where)
 	{
+		Do(PvpSlash(where));
+	}
+
+	private IEnumerator PvpSlash(AttackDirection where)
+	{
+		string part = where switch
+		{
+			AttackDirection.upward => "UpSlash",
+			AttackDirection.downward => "DownSlash",
+			_ => (Random.value < 0.5f) ? "Slash" : "AltSlash",
+		};
+		string clip = where switch
+		{
+			AttackDirection.upward => "UpSlash",
+			AttackDirection.downward => "DownSlash",
+			_ => (part == "AltSlash") ? "SlashAlt" : "Slash",
+		};
+		string fx = (part == "AltSlash") ? "SlashEffectAlt" : (part + "Effect");
+		Sound(part);
+		Blade(part, fx, 1.0f);
+		yield return Play(clip, 0.16f);
+		Rest(part);
 	}
 
 	protected override void Skills()
 	{
+		GameObject? foe = HeroController.SilentInstance ? HeroController.SilentInstance.gameObject : Foe(40f);
+		if (foe == null) return;
+		Pick((Cost: 3, Move: () => Spear(foe)), (Cost: 4, Move: () => Storm(foe)), (Cost: 4, Move: () => Through(foe)), (Cost: 3, Move: () => Rising(foe)));
 	}
 
 	protected override void Cry()

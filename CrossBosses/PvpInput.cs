@@ -33,11 +33,14 @@ internal sealed class PvpInput
 	{
 		get
 		{
+			string kMove = $"{PvpBindings.NiceKey(PvpBindings.GetP2Key(P2Action.Left))}/{PvpBindings.NiceKey(PvpBindings.GetP2Key(P2Action.Right))}/{PvpBindings.NiceKey(PvpBindings.GetP2Key(P2Action.Up))}/{PvpBindings.NiceKey(PvpBindings.GetP2Key(P2Action.Down))}";
+			string kJump = PvpBindings.NiceKey(PvpBindings.GetP2Key(P2Action.Jump));
+			string kAtk = PvpBindings.NiceKey(PvpBindings.GetP2Key(P2Action.Attack));
 			if (HasController && excludedDevice != null)
 			{
-				return $"P2 ({excludedDevice.Name}): Stick/Cruceta mover · A/X elegir · B volver · En pelea: A saltar, X atacar, B habilidad, RB/RT dash, Y curar";
+				return $"P2 ({excludedDevice.Name}): Stick/Cruceta mover · {PvpBindings.NiceButton(PvpBindings.GetP2Button(P2Action.Jump))}/{PvpBindings.NiceButton(PvpBindings.GetP2Button(P2Action.Attack))} elegir · Teclado: {kMove} mover, {kAtk} o {kJump} elegir";
 			}
-			return "P2 (Teclado o Mando): J/L/I/K mover · U o Shift der. elegir · En pelea: Shift der. saltar, U atacar, O dash, P hab., H hab. rápida, Y curar";
+			return $"P2: {kMove} mover · {kAtk} o {kJump} elegir · Mando: Stick/Cruceta y A/X · Cambia teclas en Controles";
 		}
 	}
 
@@ -108,6 +111,24 @@ internal sealed class PvpInput
 		return null;
 	}
 
+	private static bool PadDown(InputDevice d, P2Action a)
+	{
+		var ctrl = d.GetControl(PvpBindings.GetP2Button(a));
+		return ctrl != null && ctrl.WasPressed;
+	}
+
+	private static bool PadHeld(InputDevice d, P2Action a)
+	{
+		var ctrl = d.GetControl(PvpBindings.GetP2Button(a));
+		return ctrl != null && ctrl.IsPressed;
+	}
+
+	private static bool PadUp(InputDevice d, P2Action a)
+	{
+		var ctrl = d.GetControl(PvpBindings.GetP2Button(a));
+		return ctrl != null && ctrl.WasReleased;
+	}
+
 	public void PollMenu(bool quiet, out int x, out int y, out bool yes, out bool no, out bool lot)
 	{
 		AcquireDevice();
@@ -125,19 +146,19 @@ internal sealed class PvpInput
 		int dirY = 0;
 		if (hasPad && d != null)
 		{
-			if (d.LeftStickX.Value > 0.45f || d.DPadRight.IsPressed) dirX = 1;
-			else if (d.LeftStickX.Value < -0.45f || d.DPadLeft.IsPressed) dirX = -1;
+			if (d.LeftStickX.Value > 0.45f || PadHeld(d, P2Action.Right) || d.DPadRight.IsPressed) dirX = 1;
+			else if (d.LeftStickX.Value < -0.45f || PadHeld(d, P2Action.Left) || d.DPadLeft.IsPressed) dirX = -1;
 
-			if (d.LeftStickY.Value < -0.45f || d.DPadDown.IsPressed) dirY = 1;
-			else if (d.LeftStickY.Value > 0.45f || d.DPadUp.IsPressed) dirY = -1;
+			if (d.LeftStickY.Value < -0.45f || PadHeld(d, P2Action.Down) || d.DPadDown.IsPressed) dirY = 1;
+			else if (d.LeftStickY.Value > 0.45f || PadHeld(d, P2Action.Up) || d.DPadUp.IsPressed) dirY = -1;
 		}
 		if (kb)
 		{
-			if (Input.GetKey(KeyCode.L) || Input.GetKey(KeyCode.Keypad6)) dirX = 1;
-			else if (Input.GetKey(KeyCode.J) || Input.GetKey(KeyCode.Keypad4)) dirX = -1;
+			if (Input.GetKey(PvpBindings.GetP2Key(P2Action.Right)) || Input.GetKey(KeyCode.Keypad6)) dirX = 1;
+			else if (Input.GetKey(PvpBindings.GetP2Key(P2Action.Left)) || Input.GetKey(KeyCode.Keypad4)) dirX = -1;
 
-			if (Input.GetKey(KeyCode.K) || Input.GetKey(KeyCode.Keypad2)) dirY = 1;
-			else if (Input.GetKey(KeyCode.I) || Input.GetKey(KeyCode.Keypad8)) dirY = -1;
+			if (Input.GetKey(PvpBindings.GetP2Key(P2Action.Down)) || Input.GetKey(KeyCode.Keypad2)) dirY = 1;
+			else if (Input.GetKey(PvpBindings.GetP2Key(P2Action.Up)) || Input.GetKey(KeyCode.Keypad8)) dirY = -1;
 		}
 
 		Vector2Int v = new Vector2Int(dirX, dirY);
@@ -155,24 +176,21 @@ internal sealed class PvpInput
 			menuNext = Time.unscaledTime + 0.075f;
 		}
 
-		if (quiet)
-		{
-			return;
-		}
+		if (quiet) return;
 
 		if (hasPad && d != null)
 		{
-			if (d.Action1.WasPressed || d.Action3.WasPressed) yes = true;
+			if (PadDown(d, P2Action.Jump) || PadDown(d, P2Action.Attack)) yes = true;
 			if (d.Action2.WasPressed) no = true;
 			if (d.Action4.WasPressed) lot = true;
 		}
 		if (kb)
 		{
-			if (Input.GetKeyDown(KeyCode.U) || Input.GetKeyDown(KeyCode.RightShift) || Input.GetKeyDown(KeyCode.Keypad0) || Input.GetKeyDown(KeyCode.Keypad1))
+			if (Input.GetKeyDown(PvpBindings.GetP2Key(P2Action.Attack)) || Input.GetKeyDown(PvpBindings.GetP2Key(P2Action.Jump)) || Input.GetKeyDown(KeyCode.Keypad0) || Input.GetKeyDown(KeyCode.Keypad1))
 			{
 				yes = true;
 			}
-			if (Input.GetKeyDown(KeyCode.O) || Input.GetKeyDown(KeyCode.Keypad3))
+			if (Input.GetKeyDown(PvpBindings.GetP2Key(P2Action.Dash)) || Input.GetKeyDown(KeyCode.Keypad3))
 			{
 				no = true;
 			}
@@ -204,58 +222,52 @@ internal sealed class PvpInput
 		if (hasPad && d != null)
 		{
 			float sx = d.LeftStickX.Value;
-			if (Mathf.Abs(sx) > 0.25f)
-			{
-				mx = Mathf.Sign(sx);
-			}
-			else if (d.DPadLeft.IsPressed)
-			{
-				mx = -1f;
-			}
-			else if (d.DPadRight.IsPressed)
-			{
-				mx = 1f;
-			}
+			if (Mathf.Abs(sx) > 0.25f) mx = Mathf.Sign(sx);
+			else if (PadHeld(d, P2Action.Left) || d.DPadLeft.IsPressed) mx = -1f;
+			else if (PadHeld(d, P2Action.Right) || d.DPadRight.IsPressed) mx = 1f;
 
-			up = d.LeftStickY.Value > 0.45f || d.DPadUp.IsPressed;
-			down = d.LeftStickY.Value < -0.45f || d.DPadDown.IsPressed;
+			up = d.LeftStickY.Value > 0.45f || PadHeld(d, P2Action.Up) || d.DPadUp.IsPressed;
+			down = d.LeftStickY.Value < -0.45f || PadHeld(d, P2Action.Down) || d.DPadDown.IsPressed;
 
-			jumpDown |= d.Action1.WasPressed;
-			jumpHeld |= d.Action1.IsPressed;
-			jumpUp |= d.Action1.WasReleased;
+			jumpDown |= PadDown(d, P2Action.Jump);
+			jumpHeld |= PadHeld(d, P2Action.Jump);
+			jumpUp |= PadUp(d, P2Action.Jump);
 
-			attackDown |= d.Action3.WasPressed;
-			attackHeld |= d.Action3.IsPressed;
+			attackDown |= PadDown(d, P2Action.Attack);
+			attackHeld |= PadHeld(d, P2Action.Attack);
 
-			dashDown |= d.RightTrigger.WasPressed || d.RightBumper.WasPressed;
-			quickDown |= d.LeftBumper.WasPressed || d.LeftTrigger.WasPressed;
-			quickHeld |= d.LeftBumper.IsPressed || d.LeftTrigger.IsPressed;
+			dashDown |= PadDown(d, P2Action.Dash);
+			quickDown |= PadDown(d, P2Action.QuickSkill);
+			quickHeld |= PadHeld(d, P2Action.QuickSkill);
 
-			skillDown |= d.Action2.WasPressed;
-			bindDown |= d.Action4.WasPressed;
+			skillDown |= PadDown(d, P2Action.Skill);
+			bindDown |= PadDown(d, P2Action.Bind);
 		}
 
 		if (kb)
 		{
-			if (Input.GetKey(KeyCode.J) || Input.GetKey(KeyCode.Keypad4)) mx = -1f;
-			else if (Input.GetKey(KeyCode.L) || Input.GetKey(KeyCode.Keypad6)) mx = 1f;
+			if (Input.GetKey(PvpBindings.GetP2Key(P2Action.Left)) || Input.GetKey(KeyCode.Keypad4)) mx = -1f;
+			else if (Input.GetKey(PvpBindings.GetP2Key(P2Action.Right)) || Input.GetKey(KeyCode.Keypad6)) mx = 1f;
 
-			up |= Input.GetKey(KeyCode.I) || Input.GetKey(KeyCode.Keypad8);
-			down |= Input.GetKey(KeyCode.K) || Input.GetKey(KeyCode.Keypad2);
+			up |= Input.GetKey(PvpBindings.GetP2Key(P2Action.Up)) || Input.GetKey(KeyCode.Keypad8);
+			down |= Input.GetKey(PvpBindings.GetP2Key(P2Action.Down)) || Input.GetKey(KeyCode.Keypad2);
 
-			jumpDown |= Input.GetKeyDown(KeyCode.RightShift) || Input.GetKeyDown(KeyCode.Keypad0);
-			jumpHeld |= Input.GetKey(KeyCode.RightShift) || Input.GetKey(KeyCode.Keypad0);
-			jumpUp |= Input.GetKeyUp(KeyCode.RightShift) || Input.GetKeyUp(KeyCode.Keypad0);
+			KeyCode kJump = PvpBindings.GetP2Key(P2Action.Jump);
+			jumpDown |= Input.GetKeyDown(kJump) || Input.GetKeyDown(KeyCode.Keypad0);
+			jumpHeld |= Input.GetKey(kJump) || Input.GetKey(KeyCode.Keypad0);
+			jumpUp |= Input.GetKeyUp(kJump) || Input.GetKeyUp(KeyCode.Keypad0);
 
-			attackDown |= Input.GetKeyDown(KeyCode.U) || Input.GetKeyDown(KeyCode.Keypad1);
-			attackHeld |= Input.GetKey(KeyCode.U) || Input.GetKey(KeyCode.Keypad1);
+			KeyCode kAtk = PvpBindings.GetP2Key(P2Action.Attack);
+			attackDown |= Input.GetKeyDown(kAtk) || Input.GetKeyDown(KeyCode.Keypad1);
+			attackHeld |= Input.GetKey(kAtk) || Input.GetKey(KeyCode.Keypad1);
 
-			dashDown |= Input.GetKeyDown(KeyCode.O) || Input.GetKeyDown(KeyCode.Keypad3);
-			quickDown |= Input.GetKeyDown(KeyCode.H) || Input.GetKeyDown(KeyCode.Keypad7);
-			quickHeld |= Input.GetKey(KeyCode.H) || Input.GetKey(KeyCode.Keypad7);
+			dashDown |= Input.GetKeyDown(PvpBindings.GetP2Key(P2Action.Dash)) || Input.GetKeyDown(KeyCode.Keypad3);
+			KeyCode kQuick = PvpBindings.GetP2Key(P2Action.QuickSkill);
+			quickDown |= Input.GetKeyDown(kQuick) || Input.GetKeyDown(KeyCode.Keypad7);
+			quickHeld |= Input.GetKey(kQuick) || Input.GetKey(KeyCode.Keypad7);
 
-			skillDown |= Input.GetKeyDown(KeyCode.P) || Input.GetKeyDown(KeyCode.Keypad9);
-			bindDown |= Input.GetKeyDown(KeyCode.Y) || Input.GetKeyDown(KeyCode.Keypad5);
+			skillDown |= Input.GetKeyDown(PvpBindings.GetP2Key(P2Action.Skill)) || Input.GetKeyDown(KeyCode.Keypad9);
+			bindDown |= Input.GetKeyDown(PvpBindings.GetP2Key(P2Action.Bind)) || Input.GetKeyDown(KeyCode.Keypad5);
 		}
 
 		MoveX = mx;

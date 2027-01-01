@@ -171,6 +171,12 @@ internal class SelectScreen
 
 	private List<Spot>? rules;
 
+	private bool controlsMode;
+
+	private P1Action? listeningP1;
+
+	private P2Action? listeningP2;
+
 	private int under;
 
 	private float rulesAt = -9f;
@@ -336,6 +342,9 @@ internal class SelectScreen
 		mouse = Input.mousePosition;
 		Remember();
 		rules = null;
+		controlsMode = false;
+		listeningP1 = null;
+		listeningP2 = null;
 		roll = null;
 		lucky = (aside = false);
 		lockedWho = (lockedWho2 = (lockedFoe = (lockedOther = (lockedArena = -9f))));
@@ -481,7 +490,7 @@ internal class SelectScreen
 				}
 			};
 			spots.Add(m2);
-			Row(970f, (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), ("Leave", "Back to the title screen", Leave));
+			Row(970f, ("Controles", "Cambiar teclas y botones de Jugador 1 y Jugador 2", OpenControls), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), ("Leave", "Back to the title screen", Leave));
 			at = PvpManager.Enabled ? 1 : 0;
 			break;
 		}
@@ -495,7 +504,7 @@ internal class SelectScreen
 			});
 			if (PvpManager.Enabled)
 			{
-				Row(970f, (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear(), ("Cambiar modo", "Elegir 1 o 2 jugadores", () => Go(Step.Mode, -1)), ("Leave", "Back to the title screen", Leave));
+				Row(970f, ("Controles", "Cambiar teclas y botones de Jugador 1 y Jugador 2", OpenControls), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear(), ("Cambiar modo", "Elegir 1 o 2 jugadores", () => Go(Step.Mode, -1)), ("Leave", "Back to the title screen", Leave));
 				List<Spot> list2 = spots;
 				list2[list2.Count - 3].Hint = () => Wears(shown);
 			}
@@ -656,7 +665,7 @@ internal class SelectScreen
 					}
 				});
 			}
-			Row(970f, (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear());
+			Row(970f, ("Controles", "Cambiar teclas y botones de Jugador 1 y Jugador 2", OpenControls), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear());
 			break;
 		}
 		}
@@ -1378,10 +1387,132 @@ internal class SelectScreen
 		mark.x = float.NaN;
 	}
 
+
+	private void OpenControls()
+	{
+		controlsMode = true;
+		listeningP1 = null;
+		listeningP2 = null;
+		rules = spots;
+		under = at;
+		rulesAt = Time.unscaledTime;
+		spots = new List<Spot>();
+		BuildControls(Paint.W / 2f);
+		marked = -1;
+		mark.x = float.NaN;
+	}
+
+	private void BuildControls(float cx)
+	{
+		float left = cx - 660f;
+		float right = cx + 60f;
+		int l = 0;
+		int r = 0;
+
+		foreach (var item in PvpBindings.AllP1)
+		{
+			P1Action act = item.Action;
+			string label = item.Label;
+			spots.Add(new Spot
+			{
+				Box = new Rect(left, 340 + l++ * 48, 600f, 44f),
+				Side = 0,
+				Line = true,
+				Hint = () => (listeningP1 == act) ? "Pulsa la nueva tecla o botón para Jugador 1 (Esc cancela)" : $"Jugador 1 · {label}: pulsa Enter o clic para reasignar",
+				Yes = () =>
+				{
+					listeningP2 = null;
+					listeningP1 = act;
+				},
+				Draw = (Rect b, float on) =>
+				{
+					bool waiting = listeningP1 == act;
+					Paint.Write(new Rect(b.x + 20f, b.y, 280f, b.height), label, 26f, TextAnchor.MiddleLeft, 0.72f + 0.28f * on);
+					string val = waiting ? "Pulsa una tecla..." : PvpBindings.DisplayP1(act);
+					Paint.Write(new Rect(b.xMax - 290f, b.y, 270f, b.height), val, 26f, TextAnchor.MiddleRight, waiting ? 1f : (0.72f + 0.28f * on));
+				}
+			});
+		}
+		spots.Add(new Spot
+		{
+			Box = new Rect(left, 340 + l++ * 48 + 8, 600f, 44f),
+			Side = 0,
+			Line = true,
+			Hint = () => "Devuelve los controles de Jugador 1 a los originales",
+			Yes = () =>
+			{
+				PvpBindings.ResetP1();
+				Paint.SoundTurn();
+			},
+			Draw = (Rect b, float on) =>
+			{
+				Paint.Write(new Rect(b.x + 20f, b.y, 560f, b.height), "Restablecer Jugador 1", 26f, TextAnchor.MiddleLeft, 0.65f + 0.35f * on);
+			}
+		});
+
+		foreach (var item in PvpBindings.AllP2)
+		{
+			P2Action act = item.Action;
+			string label = item.Label;
+			spots.Add(new Spot
+			{
+				Box = new Rect(right, 340 + r++ * 44, 600f, 40f),
+				Side = 1,
+				Line = true,
+				Hint = () => (listeningP2 == act) ? "Pulsa una tecla (teclado P2) o botón (mando P2) · Esc cancela" : $"Jugador 2 · {label}: tecla o botón de mando (Enter/clic para cambiar)",
+				Yes = () =>
+				{
+					listeningP1 = null;
+					listeningP2 = act;
+				},
+				Draw = (Rect b, float on) =>
+				{
+					bool waiting = listeningP2 == act;
+					Paint.Write(new Rect(b.x + 20f, b.y, 240f, b.height), label, 25f, TextAnchor.MiddleLeft, 0.72f + 0.28f * on);
+					string val = waiting ? "Pulsa tecla/botón..." : PvpBindings.DisplayP2(act);
+					Paint.Write(new Rect(b.xMax - 330f, b.y, 310f, b.height), val, 24f, TextAnchor.MiddleRight, waiting ? 1f : (0.72f + 0.28f * on));
+				}
+			});
+		}
+		spots.Add(new Spot
+		{
+			Box = new Rect(right, 340 + r++ * 44 + 8, 600f, 42f),
+			Side = 1,
+			Line = true,
+			Hint = () => "Devuelve los controles de Jugador 2 a los valores iniciales",
+			Yes = () =>
+			{
+				PvpBindings.ResetP2();
+				Paint.SoundTurn();
+			},
+			Draw = (Rect b, float on) =>
+			{
+				Paint.Write(new Rect(b.x + 20f, b.y, 560f, b.height), "Restablecer Jugador 2", 25f, TextAnchor.MiddleLeft, 0.65f + 0.35f * on);
+			}
+		});
+
+		spots.Add(new Spot
+		{
+			Box = new Rect(cx - 150f, 892f, 300f, 56f),
+			Off = true,
+			Word = 56f,
+			Hint = () => "Los cambios se guardan automáticamente",
+			Yes = CloseRules,
+			Draw = (Rect b, float on) =>
+			{
+				Paint.Write(b, "Listo", 34f, TextAnchor.MiddleCenter, 0.72f + 0.28f * on, big: true);
+			}
+		});
+		at = 0;
+	}
+
 	private void CloseRules()
 	{
 		spots = rules;
 		rules = null;
+		controlsMode = false;
+		listeningP1 = null;
+		listeningP2 = null;
 		at = under;
 		rulesAt = Time.unscaledTime;
 		mark.x = float.NaN;
@@ -1650,6 +1781,31 @@ internal class SelectScreen
 			}
 			Go(step);
 			at = Mathf.Min(a, spots.Count - 1);
+		}
+		if (rules != null && controlsMode && (listeningP1.HasValue || listeningP2.HasValue))
+		{
+			if (PvpBindings.PollCapture(out KeyCode kc, out InControl.InputControlType btn, out bool cancelled))
+			{
+				if (cancelled)
+				{
+					Paint.SoundNo();
+				}
+				else if (listeningP1.HasValue)
+				{
+					if (kc != KeyCode.None) PvpBindings.SetP1Key(listeningP1.Value, kc);
+					else if (btn != InControl.InputControlType.None) PvpBindings.SetP1Button(listeningP1.Value, btn);
+					Paint.SoundYes();
+				}
+				else if (listeningP2.HasValue)
+				{
+					if (kc != KeyCode.None) PvpBindings.SetP2Key(listeningP2.Value, kc);
+					else if (btn != InControl.InputControlType.None) PvpBindings.SetP2Button(listeningP2.Value, btn);
+					Paint.SoundYes();
+				}
+				listeningP1 = null;
+				listeningP2 = null;
+			}
+			return;
 		}
 		bool flag = Time.unscaledTime < opened + 0.45f;
 		Pad.Look(flag);
@@ -2011,7 +2167,7 @@ internal class SelectScreen
 		float num2 = float.MaxValue;
 		for (int i = 0; i < spots.Count; i++)
 		{
-			if (Mathf.Abs(spots[i].Box.x - box.x) > 100f && spots[i].Turn != null && Mathf.Abs(spots[i].Box.y - box.y) < num2)
+			if (Mathf.Abs(spots[i].Box.x - box.x) > 100f && (spots[i].Turn != null || controlsMode) && spots[i].Side >= 0 && Mathf.Abs(spots[i].Box.y - box.y) < num2)
 			{
 				num2 = Mathf.Abs(spots[i].Box.y - box.y);
 				num = i;
@@ -2379,7 +2535,12 @@ internal class SelectScreen
 			Paint.Grain();
 			float unscaledTime = Time.unscaledTime;
 			Hall.Frame(9f);
-			Paint.Write(new Rect(cx - 600f, 96f, 1200f, 80f), "Rules", 60f, TextAnchor.MiddleCenter, 1f, big: true);
+			Paint.Write(new Rect(cx - 600f, 96f, 1200f, 80f), controlsMode ? "Controles" : "Rules", 60f, TextAnchor.MiddleCenter, 1f, big: true);
+			if (controlsMode)
+			{
+				Paint.Write(new Rect(cx - 660f, 286f, 600f, 44f), "Jugador 1", 34f, TextAnchor.MiddleCenter, 0.95f, big: true);
+				Paint.Write(new Rect(cx + 60f, 286f, 600f, 44f), "Jugador 2 (Teclado / Mando)", 34f, TextAnchor.MiddleCenter, 0.95f, big: true);
+			}
 			Paint.Grow("Warning_Fleur", unscaledTime - rulesAt, cx, 196f, 0.8f, Color.white);
 			if (at < spots.Count)
 			{
@@ -2415,7 +2576,7 @@ internal class SelectScreen
 				Paint.Grow("main_menu_cursor_small", unscaledTime - markAt, box.center.x - num4, box.center.y, 0.8f, Color.white, mirror: false, upside: false, 40f);
 				Paint.Grow("main_menu_cursor_small", unscaledTime - markAt, box.center.x + num4, box.center.y, 0.8f, Color.white, mirror: true, upside: false, 40f);
 				Paint.Write(new Rect(78f + Paint.Key(78f, 1006f, "Esc", 0.9f) + 14f, 986f, 300f, 40f), "Back", 26f, TextAnchor.MiddleLeft, 0.9f);
-				Paint.Write(new Rect(cx - 500f, 986f, 1000f, 40f), "Left and right change it.  Tab goes to the other side", 26f, TextAnchor.MiddleCenter, 0.6f);
+				Paint.Write(new Rect(cx - 500f, 986f, 1000f, 40f), controlsMode ? "Enter o clic para reasignar.  Tab cambia de columna" : "Left and right change it.  Tab goes to the other side", 26f, TextAnchor.MiddleCenter, 0.6f);
 			}
 		});
 	}

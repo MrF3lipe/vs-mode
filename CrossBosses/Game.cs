@@ -316,6 +316,7 @@ public class Game : LiveMod
 		Sizes.Bind(settings);
 		Arenas.Bind(settings);
 		PvpConfig.Bind(settings);
+		PvpBindings.Bind(settings);
 		PvpManager.Init(this);
 		showHealth = settings.Bind("Fight", "ShowBossHealth", defaultValue: false, "Shows the opponent's name and health, and the time, at the top right. Also under Rules.");
 		Loadout.Everything = settings.Bind("Fight", "EverythingUnlocked", defaultValue: true, "True: every ability, tool, crest and charm, fully upgraded, in fights and at the mod's bench. False: what your save has. Your save stays as it is either way.");
@@ -562,6 +563,7 @@ public class Game : LiveMod
 		stage.Announced();
 		menu.Draw();
 		stage.Draw();
+		PvpHud.Draw();
 		Note.Draw();
 		Loading.Draw();
 		remote.Draw();

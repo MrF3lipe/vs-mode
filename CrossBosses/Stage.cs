@@ -276,11 +276,7 @@ internal class Stage
 		{
 			return;
 		}
-		if (PvpManager.Enabled && PvpManager.InMatch && PvpManager.P2 != null && !Card && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
-		{
-			PvpHealth();
-		}
-		else if (game.Fighting && fighting != "" && fighting != "GG_Mighty_Zote" && !Card && game.ShowsHealth && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
+		if (!PvpManager.Enabled && game.Fighting && fighting != "" && fighting != "GG_Mighty_Zote" && !Card && game.ShowsHealth && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
 		{
 			Health();
 		}

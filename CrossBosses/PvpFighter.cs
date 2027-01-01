@@ -9,6 +9,19 @@ internal sealed class PvpHurtbox : MonoBehaviour
 	public PvpFighter Owner = null!;
 }
 
+[HarmonyPatch(typeof(HealthManager), "OnStart")]
+internal static class PvpHurtboxOnStartPatch
+{
+	private static bool Prefix(HealthManager __instance)
+	{
+		if (__instance != null && __instance.GetComponent<PvpHurtbox>() != null)
+		{
+			return false;
+		}
+		return true;
+	}
+}
+
 [HarmonyPatch(typeof(HealthManager), "Hit")]
 internal static class PvpHurtboxPatch
 {
@@ -45,6 +58,7 @@ internal sealed class PvpFighter : MonoBehaviour
 	public int Silk { get; private set; }
 	public int MaxSilk => 18;
 	public bool Dead { get; private set; }
+	public bool ShouldRenderSprite => Dead || Time.time >= invulnUntil || ((int)(Time.time * 16f) % 2 == 0);
 
 	private float invulnUntil;
 	private float hitstunUntil;
@@ -72,6 +86,7 @@ internal sealed class PvpFighter : MonoBehaviour
 		meshRenderer = GetComponent<MeshRenderer>();
 
 		CreateHurtbox();
+		Shell.PvpReveal();
 	}
 
 	private void CreateHurtbox()
@@ -161,17 +176,7 @@ internal sealed class PvpFighter : MonoBehaviour
 			return;
 		}
 
-		if (meshRenderer != null)
-		{
-			if (Time.time < invulnUntil && !Dead)
-			{
-				meshRenderer.enabled = ((int)(Time.time * 16f) % 2 == 0);
-			}
-			else
-			{
-				meshRenderer.enabled = true;
-			}
-		}
+
 
 		if (Dead || PvpManager.MatchEnded || GameManager.instance.isPaused)
 		{

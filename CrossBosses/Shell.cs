@@ -24,6 +24,19 @@ internal abstract class Shell : MonoBehaviour
 
 	internal PvpFighter? PvpOwner;
 
+	internal void PvpReveal()
+	{
+		hidden = false;
+		if ((bool)skin)
+		{
+			skin.enabled = true;
+		}
+		if ((bool)Look && Look.CurrentClip == null && From != null && !string.IsNullOrEmpty(From.Stance))
+		{
+			Look.Play(From.Stance);
+		}
+	}
+
 	internal Rigidbody2D PvpBody => Body;
 
 	internal HeroControllerStates PvpState => S;
@@ -845,7 +858,7 @@ internal abstract class Shell : MonoBehaviour
 		Fade();
 		if (Alone)
 		{
-			skin.enabled = !hidden;
+			skin.enabled = !hidden && (PvpOwner == null || PvpOwner.ShouldRenderSprite);
 		}
 		else
 		{

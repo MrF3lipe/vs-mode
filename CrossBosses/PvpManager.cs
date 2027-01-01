@@ -178,6 +178,7 @@ internal static class PvpManager
 
 	public static void Update()
 	{
+		PvpBindings.ApplyP1IfNeeded();
 		if (!InMatch)
 		{
 			return;
@@ -225,6 +226,7 @@ internal static class PvpManager
 		}
 		StopEndRoutine();
 		CleanupP2();
+		PvpHud.Reset();
 		currentSpace = space;
 		InMatch = true;
 		MatchEnded = false;
@@ -328,6 +330,8 @@ internal static class PvpManager
 		shell.PvpOwner = pf;
 		pf.Setup(shell, f2, p2Input, space);
 		go.SetActive(true);
+		shell.PvpReveal();
+		PvpHud.Reset();
 		foreach (Renderer renderer in go.GetComponentsInChildren<Renderer>(true))
 		{
 			if (renderer != null && renderer.gameObject.activeSelf)
