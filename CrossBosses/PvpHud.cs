@@ -197,6 +197,21 @@ internal sealed class PvpHud : MonoBehaviour
 		{
 			UnityEngine.Object.DestroyImmediate(fsm);
 		}
+		foreach (Animator anim in go.GetComponentsInChildren<Animator>(includeInactive: true))
+		{
+			anim.enabled = false;
+		}
+		foreach (tk2dSpriteAnimator ta in go.GetComponentsInChildren<tk2dSpriteAnimator>(includeInactive: true))
+		{
+			ta.playAutomatically = false;
+			ta.Stop();
+		}
+		foreach (ParticleSystem ps in go.GetComponentsInChildren<ParticleSystem>(includeInactive: true))
+		{
+			var main = ps.main;
+			main.playOnAwake = false;
+			ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+		}
 		foreach (MonoBehaviour mb in go.GetComponentsInChildren<MonoBehaviour>(includeInactive: true))
 		{
 			if (!mb) continue;
@@ -330,10 +345,10 @@ internal sealed class PvpHud : MonoBehaviour
 				Anim = anim,
 				Rend = rend,
 				Particles = slotTr.GetComponentsInChildren<ParticleSystem>(true),
-				ClipIdle = PickClip(anim, "Idle", "Health Idle", "Full", "idle"),
-				ClipEmpty = PickClip(anim, "Empty", "empty", "Health Empty", "Broken"),
-				ClipBreak = PickClip(anim, "Break", "Health Break", "Hurt", "Lose"),
-				ClipRefill = PickClip(anim, "Refill", "Health Refill", "Appear", "Heal", "Full"),
+				ClipIdle = PickClip(anim, "Health Idle", "Idle", "Full", "idle"),
+				ClipEmpty = PickClip(anim, "Health Empty", "Empty", "empty", "Broken"),
+				ClipBreak = PickClip(anim, "Health Break", "Break", "Hurt", "Lose"),
+				ClipRefill = PickClip(anim, "Health Refill", "Refill", "Heal"),
 			};
 			if (i == 0 && anim != null && anim.Library != null && anim.Library.clips != null)
 			{
@@ -456,10 +471,10 @@ internal sealed class PvpHud : MonoBehaviour
 						Root = ch,
 						Anim = anim,
 						Rend = rend,
-						ClipIdle = PickClip(anim, "Idle", "Silk Idle", "idle"),
-						ClipGlow = PickClip(anim, "Glow", "Idle Glow", "Full", "Silk Glow"),
-						ClipUp = PickClip(anim, "Up", "Silk Up", "Appear"),
-						ClipDown = PickClip(anim, "Down", "Silk Down", "Disappear"),
+						ClipIdle = PickClip(anim, "SilkChunk Idle 1", "SilkChunk Idle 2", "SilkChunk Idle 3", "Silk Idle", "Idle"),
+						ClipGlow = PickClip(anim, "SilkChunk Glow 1", "SilkChunk Glow 2", "SilkChunk Glow 3", "Silk Glow", "Idle Glow"),
+						ClipUp = PickClip(anim, "SilkChunk Up1", "SilkChunk Up2", "SilkChunk Up3", "Silk Up"),
+						ClipDown = PickClip(anim, "SilkChunk Down1", "SilkChunk Down2", "SilkChunk Down3", "Silk Down"),
 					};
 					if (i == 0 && anim != null && anim.Library != null && anim.Library.clips != null)
 					{
@@ -500,7 +515,7 @@ internal sealed class PvpHud : MonoBehaviour
 		{
 			Renderer? r = clonedFrameAnim.GetComponent<Renderer>();
 			if (r != null) r.enabled = true;
-			string clipToPlay = !string.IsNullOrEmpty(liveFrameClip)
+			string clipToPlay = (!string.IsNullOrEmpty(liveFrameClip) && liveFrameClip.IndexOf("Idle", StringComparison.OrdinalIgnoreCase) >= 0)
 				? liveFrameClip
 				: PickClip(clonedFrameAnim, "Default Idle", "Hunter Idle", "Idle");
 			if (!string.IsNullOrEmpty(clipToPlay))
@@ -669,7 +684,10 @@ internal sealed class PvpHud : MonoBehaviour
 		if (slot.Anim != null && !string.IsNullOrEmpty(clip))
 		{
 			slot.Anim.AnimationCompleted = null;
-			slot.Anim.Play(clip);
+			if (slot.Anim.CurrentClip == null || slot.Anim.CurrentClip.name != clip)
+			{
+				slot.Anim.Play(clip);
+			}
 		}
 		else if (slot.Rend != null)
 		{

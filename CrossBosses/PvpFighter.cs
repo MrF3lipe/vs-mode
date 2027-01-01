@@ -40,22 +40,40 @@ internal static class PvpHurtboxPatch
 		{
 			return false;
 		}
-		if (PvpManager.Coop && hitInstance.Source != null)
+		if (PvpManager.Coop)
 		{
-			PvpMark? mark = hitInstance.Source.GetComponentInParent<PvpMark>();
-			if (mark != null && mark.Owner != null)
-			{
-				return false;
-			}
-			HeroController? hero = hitInstance.Source.GetComponentInParent<HeroController>();
-			if (hero != null && hero == HeroController.instance)
-			{
-				return false;
-			}
+			return false;
 		}
 		__instance.hp = 99999;
 		hurtbox.Owner.TakeHit(hitInstance.Source, hitInstance.Direction);
 		return false;
+	}
+}
+
+[HarmonyPatch(typeof(HeroController), "TakeDamage")]
+internal static class CoopNoFriendlyFirePatch
+{
+	private static bool Prefix(GameObject go)
+	{
+		if (!PvpManager.Coop || !PvpManager.InMatch || go == null)
+		{
+			return true;
+		}
+		if (PvpManager.P2 != null && go.transform.IsChildOf(PvpManager.P2.transform))
+		{
+			return false;
+		}
+		if (go.GetComponentInParent<PvpMark>() != null
+			|| go.GetComponentInParent<PvpFighter>() != null
+			|| go.GetComponentInParent<HeroHit>() != null
+			|| go.GetComponentInParent<AllyHit>() != null
+			|| go.GetComponentInParent<AllyGuide>() != null
+			|| go.GetComponentInParent<Shot>() != null
+			|| go.GetComponentInParent<Shell>() != null)
+		{
+			return false;
+		}
+		return true;
 	}
 }
 
@@ -126,7 +144,7 @@ internal sealed class PvpFighter : MonoBehaviour
 	private void CreateHurtbox()
 	{
 		hurtboxObj = new GameObject("PvpHurtbox");
-		hurtboxObj.layer = 11; // Enemies layer so P1's needle & HeroHit detect P2
+		hurtboxObj.layer = PvpManager.Coop ? 2 : 11; // Ignore Raycast in co-op so P1 cannot hit P2; Enemies layer in PvP
 		hurtboxObj.transform.SetParent(transform, false);
 		float full = Mathf.Max(0.25f, Shell.From.Full);
 		hurtboxObj.transform.localPosition = new Vector3(0f, (Shell.From.Whole + 1.15f) / full, 0f);

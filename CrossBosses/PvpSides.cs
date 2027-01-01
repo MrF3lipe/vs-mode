@@ -23,6 +23,12 @@ internal static class PvpSides
 			{
 				hit.PvpOwner = owner;
 			}
+			DamageHero dh = t.GetComponent<DamageHero>();
+			if (dh != null)
+			{
+				dh.damageDealt = 0;
+				dh.enabled = false;
+			}
 		}
 	}
 

@@ -96,6 +96,11 @@ internal class Shot : MonoBehaviour
 		s.pull = pull;
 		s.left = seconds;
 		s.by = by;
+		foreach (DamageHero dh in gameObject.GetComponentsInChildren<DamageHero>(true))
+		{
+			dh.damageDealt = 0;
+			dh.enabled = false;
+		}
 		s.hit = gameObject.GetComponent<HeroHit>();
 		if (s.hit != null && by != null)
 		{

@@ -448,7 +448,7 @@ internal static class PvpManager
 
 	public static void HitPlayer1(GameObject by, float direction, PvpFighter attacker)
 	{
-		if (!InMatch || MatchEnded || HeroController.instance == null)
+		if (Coop || !InMatch || MatchEnded || HeroController.instance == null)
 		{
 			return;
 		}
