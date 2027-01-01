@@ -75,6 +75,8 @@ internal class HeroHit : MonoBehaviour
 
 	public Several? Of;
 
+	internal PvpFighter? PvpOwner;
+
 	private readonly HashSet<GameObject> done = new HashSet<GameObject>();
 
 	public Vector3 Middle
@@ -219,6 +221,20 @@ internal class HeroHit : MonoBehaviour
 
 	private void Touch(Collider2D other)
 	{
+		if (PvpOwner != null)
+		{
+			if (other.transform.IsChildOf(PvpOwner.transform))
+			{
+				return;
+			}
+			HeroController hero = other.GetComponentInParent<HeroController>();
+			if (hero != null && hero == HeroController.instance && done.Add(hero.gameObject))
+			{
+				PvpManager.HitPlayer1(gameObject, Direction, PvpOwner);
+				OnHit?.Invoke(hero.gameObject);
+			}
+			return;
+		}
 		if ((other.gameObject.layer == 11 || (bool)Armour.Plate(other.gameObject)) && !done.Contains(Whole(other)))
 		{
 			Armour.Add(this, other);

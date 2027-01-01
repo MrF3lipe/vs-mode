@@ -22,6 +22,28 @@ internal abstract class Shell : MonoBehaviour
 
 	public bool Turned;
 
+	internal PvpFighter? PvpOwner;
+
+	internal Rigidbody2D PvpBody => Body;
+
+	internal HeroControllerStates PvpState => S;
+
+	internal Vector2 PvpFeet => Feet;
+
+	internal float PvpPace => Pace;
+
+	internal bool PvpHolding => holding;
+
+	internal void PvpFace(float side) => Face(side);
+
+	internal void PvpSpeed(float x, float y) => Speed(x, y);
+
+	internal void RunPvpSkills() => Skills();
+
+	internal void RunPvpAttack(AttackDirection where) => Attack(where);
+
+	internal void RunPvpStop() => Stop();
+
 	protected tk2dSpriteAnimator Look;
 
 	protected Rigidbody2D Body;
@@ -603,7 +625,14 @@ internal abstract class Shell : MonoBehaviour
 	{
 		if (Alone)
 		{
-			Think();
+			if (PvpOwner != null)
+			{
+				PvpOwner.TickShell();
+			}
+			else
+			{
+				Think();
+			}
 		}
 		else
 		{
@@ -2122,6 +2151,7 @@ internal abstract class Shell : MonoBehaviour
 		}
 		HeroHit component = transform.GetComponent<HeroHit>();
 		transform.gameObject.SetActive(value: false);
+		component.PvpOwner = PvpOwner;
 		component.Once = false;
 		component.Power = power;
 		component.Direction = direction ?? ((float)((!Right) ? 180 : 0));
@@ -2683,6 +2713,25 @@ internal abstract class Shell : MonoBehaviour
 
 	protected void Pick((int Cost, Func<IEnumerator> Move) throws, (int Cost, Func<IEnumerator> Move) main, (int Cost, Func<IEnumerator> Move) up, (int Cost, Func<IEnumerator> Move) down)
 	{
+		if (PvpOwner != null)
+		{
+			if (PvpOwner.Input.ConsumeQuickSkill())
+			{
+				if (Pay(throws.Cost))
+				{
+					Do(throws.Move());
+				}
+			}
+			else if (PvpOwner.Input.ConsumeSkill())
+			{
+				var chosen = PvpOwner.Input.Up ? up : (PvpOwner.Input.Down ? down : main);
+				if (chosen.Cost == 0 || Pay(chosen.Cost))
+				{
+					Do(chosen.Move());
+				}
+			}
+			return;
+		}
 		if (Asked(Keys.SuperDash))
 		{
 			if (Pay(throws.Cost))
@@ -3365,6 +3414,10 @@ internal abstract class Shell : MonoBehaviour
 
 	protected bool Pay(int silk)
 	{
+		if (PvpOwner != null)
+		{
+			return PvpOwner.PaySilk(silk);
+		}
 		if (Alone)
 		{
 			return true;
@@ -3381,6 +3434,11 @@ internal abstract class Shell : MonoBehaviour
 
 	internal void Strike(AttackDirection where)
 	{
+		if (PvpOwner != null)
+		{
+			Attack(where);
+			return;
+		}
 		if (!holding && !regain)
 		{
 			Turn.Invoke(Hero, (from p in Turn.GetParameters()

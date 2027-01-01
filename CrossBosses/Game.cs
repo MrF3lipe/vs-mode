@@ -315,6 +315,8 @@ public class Game : LiveMod
 		Guest.Bind(settings);
 		Sizes.Bind(settings);
 		Arenas.Bind(settings);
+		PvpConfig.Bind(settings);
+		PvpManager.Init(this);
 		showHealth = settings.Bind("Fight", "ShowBossHealth", defaultValue: false, "Shows the opponent's name and health, and the time, at the top right. Also under Rules.");
 		Loadout.Everything = settings.Bind("Fight", "EverythingUnlocked", defaultValue: true, "True: every ability, tool, crest and charm, fully upgraded, in fights and at the mod's bench. False: what your save has. Your save stays as it is either way.");
 		healthScale = settings.Bind("Balance", "HealthMultiplier", 1f, "Multiplies every boss's health.");
@@ -449,6 +451,7 @@ public class Game : LiveMod
 		stage.Update();
 		Versus.Update();
 		TitleEntry.Update();
+		PvpManager.Update();
 		SelectScreen.Step? step = reopen;
 		if (step.HasValue)
 		{
@@ -562,6 +565,7 @@ public class Game : LiveMod
 		Note.Draw();
 		Loading.Draw();
 		remote.Draw();
+		PvpManager.Draw();
 	}
 
 	internal void OpenMenu()
@@ -868,6 +872,15 @@ public class Game : LiveMod
 		yield return new WaitForSecondsRealtime(0.4f);
 		lost = null;
 		yield return LoadFighter(Fighters.Chosen);
+		if (PvpManager.Enabled)
+		{
+			Fighter p2f = PvpManager.P2FighterChoice;
+			if (p2f.Self != null && !p2f.Self.Ready)
+			{
+				yield return Safely(p2f.Self.Load(shelf.transform), delegate(Exception e) { Logger.LogError($"[LocalPvP] P2 {p2f.Name} load failed: {e}"); });
+			}
+			plan.Guests = Array.Empty<Guest.Who>();
+		}
 		if (lost != null)
 		{
 			preparing = false;
@@ -1136,6 +1149,7 @@ public class Game : LiveMod
 			Native.Leaving = !toBench;
 			Native.Next = (toBench ? Native.Bench : null);
 			string text = (toBench ? Native.Exact(Native.Bench.Room) : homeScene);
+			PvpManager.OnArenaLeft();
 			Logger.LogInfo("returning to " + text + ": " + why);
 			instance.BeginSceneTransition(new GameManager.SceneLoadInfo
 			{
@@ -2001,7 +2015,7 @@ public class Game : LiveMod
 						}
 					}
 				}
-				if (!away)
+				if (!away && !PvpManager.Enabled)
 				{
 					Native.SwitchOn(f);
 				}
@@ -2015,7 +2029,18 @@ public class Game : LiveMod
 					Ground = Guest.Trim(f.Key, Ground, instance.transform.position);
 					Arenas.Fence(SceneManager.GetSceneByName(room), Ground);
 				}
-				allies.Begin(room, Ground, list);
+				if (PvpManager.Enabled)
+				{
+					foreach (HealthManager b in list)
+					{
+						if ((bool)b && b.gameObject.activeSelf) b.gameObject.SetActive(value: false);
+					}
+					PvpManager.OnArenaArrived(room, Ground);
+				}
+				else
+				{
+					allies.Begin(room, Ground, list);
+				}
 				Arrived = f.Key;
 				signal = Time.time + 1f;
 				StartCoroutine(Arenas.Snap(f.Key));
@@ -2126,7 +2151,7 @@ public class Game : LiveMod
 				{
 					over = ((!Guest.Holds && (f.Bosses.All(fallen.Contains) || Native.Noted(f))) ? (over + Time.deltaTime) : 0f);
 				}
-				if (over > (away ? 4f : f.Stay))
+				if (!PvpManager.Enabled && over > (away ? 4f : f.Stay))
 				{
 					ReturnHome((away && Guest.Empty) ? "nobody came" : "bosses defeated", (!away || !Guest.Empty) ? Stage.Verdict.Won : Stage.Verdict.None);
 				}
@@ -2232,7 +2257,18 @@ public class Game : LiveMod
 				ArenaSpace ground = arenaSpace;
 				PlayerData.instance.SetHazardRespawn(instance.transform.position, instance.cState.facingRight);
 				stood = instance.transform.position;
-				allies.Begin(room, ground, bosses);
+				if (PvpManager.Enabled)
+				{
+					foreach (HealthManager b in bosses)
+					{
+						if ((bool)b && b.gameObject.activeSelf) b.gameObject.SetActive(value: false);
+					}
+					PvpManager.OnArenaArrived(room, ground);
+				}
+				else
+				{
+					allies.Begin(room, ground, bosses);
+				}
 				Arrived = room;
 				StartCoroutine(Arenas.Snap(room));
 				if (Loadout.Given)
@@ -2311,7 +2347,7 @@ public class Game : LiveMod
 					Fetch(instance, bosses);
 				}
 			}
-			if ((Guest.Now.Neutral & arrived) && !leaving)
+			if (!PvpManager.Enabled && (Guest.Now.Neutral & arrived) && !leaving)
 			{
 				over = (Guest.Beaten ? (over + Time.deltaTime) : 0f);
 				if (over > 4f)
@@ -2320,7 +2356,7 @@ public class Game : LiveMod
 				}
 			}
 			allDead = ((arrived && bosses.Count > 0 && bosses.All((HealthManager b) => !b || b.hp <= 0)) ? (allDead + Time.deltaTime) : 0f);
-			if (allDead > (float)((Fights.Story(room) || RadianceFights.Has(room)) ? 90 : 25) && !leaving && room != "GG_Mighty_Zote")
+			if (!PvpManager.Enabled && allDead > (float)((Fights.Story(room) || RadianceFights.Has(room)) ? 90 : 25) && !leaving && room != "GG_Mighty_Zote")
 			{
 				Logger.LogWarning(room + " didn't end by itself");
 				ReturnHome("all bosses are down", Stage.Verdict.Won);
@@ -2332,6 +2368,7 @@ public class Game : LiveMod
 
 	private void OnDestroy()
 	{
+		PvpManager.OnArenaLeft();
 		RoomLoaded.Told -= OnSceneLoaded;
 		GameManager.SceneTransitionBegan -= Native.Changing;
 		harmony.UnpatchSelf();
