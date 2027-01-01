@@ -114,6 +114,11 @@ internal sealed class PvpFighter : MonoBehaviour
 		wasOnGround = true;
 		airPeakY = transform.position.y;
 
+		foreach (DamageHero dh in GetComponentsInChildren<DamageHero>(true))
+		{
+			dh.damageDealt = 0;
+			dh.enabled = false;
+		}
 		CreateHurtbox();
 		Shell.PvpReveal();
 	}
@@ -214,17 +219,19 @@ internal sealed class PvpFighter : MonoBehaviour
 		Silk = Mathf.Min(MaxSilk, Silk + amount);
 	}
 
-	public void TakeHit(GameObject? source, float direction)
+	public void TakeHit(GameObject? source, float direction, int damageOverride = -1)
 	{
 		if (Dead || Time.time < invulnUntil || PvpManager.MatchEnded)
 		{
 			return;
 		}
-		int dmg = Mathf.Max(1, PvpConfig.DamagePerHit.Value);
+		int dmg = PvpManager.Coop
+			? Mathf.Clamp(damageOverride > 0 ? damageOverride : 1, 1, 2)
+			: Mathf.Max(1, PvpConfig.DamagePerHit.Value);
 		Masks = Mathf.Max(0, Masks - dmg);
 		recoilFreezeUntil = Time.time + 0.08f;
 		hitstunUntil = Time.time + 0.24f;
-		invulnUntil = Time.time + 0.55f;
+		invulnUntil = Time.time + (PvpManager.Coop ? 1.3f : 0.55f);
 		dashUntil = 0f;
 		bindUntil = 0f;
 
@@ -260,7 +267,10 @@ internal sealed class PvpFighter : MonoBehaviour
 				? hc.takeHitDoubleEffectPrefab
 				: hc.takeHitSingleEffectPrefab;
 			SpawnHeroVfx(hitFx, CenterPos, pushDir, 1.5f);
-			hc.AddSilk(1, false);
+			if (!PvpManager.Coop)
+			{
+				hc.AddSilk(1, false);
+			}
 		}
 
 		PlayHeroSound(HeroSounds.TAKE_HIT);
@@ -280,10 +290,18 @@ internal sealed class PvpFighter : MonoBehaviour
 			s.dead = true;
 			PvpClipHint = "Death";
 			Shell.PvpSpeed(pushDir * 9f, 6f);
+			if (hurtboxObj != null) hurtboxObj.SetActive(false);
 			if ((bool)hc)
 			{
-				SpawnHeroVfx(hc.heroDeathNonLethalPrefab ?? hc.heroDeathPrefab, CenterPos, 0f, 3.0f);
+				SpawnHeroVfx(hc.takeHitDoubleEffectPrefab ?? hc.takeHitSingleEffectPrefab, CenterPos, 0f, 1.8f);
 				hc.deathAudioTable?.SpawnAndPlayOneShot(CenterPos);
+			}
+			if (PvpManager.Coop)
+			{
+				foreach (Renderer rend in GetComponentsInChildren<Renderer>(true))
+				{
+					if (rend != null) rend.enabled = false;
+				}
 			}
 			PvpManager.OnPlayer2Defeated();
 		}
@@ -456,11 +474,14 @@ internal sealed class PvpFighter : MonoBehaviour
 			return;
 		}
 
-		// Bind / Heal
-		if (s.onGround && Masks < MaxMasks && Input.ConsumeBind() && PaySilk(9))
+		// Bind / Heal (Soul fighters: 3 soul -> 1 mask Focus; Silk fighters: 9 silk -> 3 masks Bind)
+		bool isSilk = (Fighter != null && Fighter.Soul == "Silk") || (Shell != null && (Shell.Threads || Shell.Binds));
+		int healCost = isSilk ? 9 : 3;
+		int healAmt = isSilk ? 3 : 1;
+		if ((s.onGround || isSilk) && Masks < MaxMasks && Input.ConsumeBind() && PaySilk(healCost))
 		{
-			Masks = Mathf.Min(MaxMasks, Masks + 2);
-			bindUntil = Time.time + 0.45f;
+			Masks = Mathf.Min(MaxMasks, Masks + healAmt);
+			bindUntil = Time.time + (isSilk ? 0.55f : 0.45f);
 			PvpClipHint = "BindCharge Ground";
 			Shell.PvpSpeed(0f, 0f);
 			TriggerWhiteFlash(heal: true);
@@ -537,7 +558,7 @@ internal sealed class PvpFighter : MonoBehaviour
 
 	public void CheckBossContact()
 	{
-		if (Dead || !PvpManager.Coop || hurtboxObj == null)
+		if (Dead || !PvpManager.Coop || hurtboxObj == null || Time.time < invulnUntil || PvpManager.MatchEnded)
 		{
 			return;
 		}
@@ -546,21 +567,21 @@ internal sealed class PvpFighter : MonoBehaviour
 		{
 			return;
 		}
+		HeroController? hc = HeroController.SilentInstance;
 		Collider2D[] hits = Physics2D.OverlapBoxAll(box.bounds.center, box.bounds.size, 0f);
 		foreach (Collider2D hit in hits)
 		{
-			if (hit == null)
-			{
-				continue;
-			}
-			DamageHero damager = hit.GetComponent<DamageHero>();
-			if (damager == null)
-			{
-				damager = hit.GetComponentInParent<DamageHero>();
-			}
+			if (hit == null || !hit.enabled || !hit.gameObject.activeInHierarchy) continue;
+			if (hit.transform.IsChildOf(transform) || hit.GetComponentInParent<PvpMark>() != null) continue;
+			if (hc != null && hit.transform.IsChildOf(hc.transform)) continue;
+			if (hit.GetComponent<HeroHit>() != null || hit.GetComponentInParent<HeroHit>() != null) continue;
+			if (hit.GetComponent<AllyHit>() != null || hit.GetComponentInParent<AllyHit>() != null) continue;
+			DamageHero damager = hit.GetComponent<DamageHero>() ?? hit.GetComponentInParent<DamageHero>();
 			if (damager != null && damager.isActiveAndEnabled && damager.damageDealt > 0)
 			{
-				TakeHit(damager.gameObject, 0f);
+				if (damager.transform.IsChildOf(transform) || damager.GetComponentInParent<PvpMark>() != null || damager.GetComponentInParent<AllyGuide>() != null) continue;
+				if (hc != null && damager.transform.IsChildOf(hc.transform)) continue;
+				TakeHit(damager.gameObject, 0f, damager.damageDealt);
 				return;
 			}
 		}

@@ -1130,11 +1130,12 @@ internal abstract class Shell : MonoBehaviour
 		string pose = Pose("BindCharge Ground", S, Vector2.zero);
 		Take(pose);
 		Healing(done: false);
-		light = Focus.Begin(Me.position + Vector3.down * Height);
+		try { light = Focus.Begin(Me.position + Vector3.down * Height); } catch { light = null; }
 		int spent = 0;
-		for (float t = 0f; t < 0.22f; t += Time.deltaTime)
+		int healed = 0;
+		for (float t = 0f; t < 0.16f; t += Time.deltaTime)
 		{
-			if (!On())
+			if (!S.onGround)
 			{
 				yield return null;
 				yield break;
@@ -1143,14 +1144,14 @@ internal abstract class Shell : MonoBehaviour
 			Take(pose);
 			yield return null;
 		}
-		while (On() && pd.silk >= 3 && pd.health < pd.CurrentMaxHealth)
+		while ((healed == 0 || On()) && S.onGround && pd.silk >= 3 && pd.health < pd.CurrentMaxHealth)
 		{
 			bool two = Gear.Twice && pd.CurrentMaxHealth - pd.health > 1 && pd.silk >= 5;
 			int cost = (two ? 5 : 3);
 			float t = 0.86f * Gear.Mending(two);
 			for (float t2 = 0f; t2 < t; t2 += Time.deltaTime)
 			{
-				if (!On())
+				if (!S.onGround || (healed > 0 && !On()))
 				{
 					yield break;
 				}
@@ -1173,6 +1174,7 @@ internal abstract class Shell : MonoBehaviour
 			spent = 0;
 			Orb.Drained = 0f;
 			Hero.AddHealth((!two) ? 1 : 2);
+			healed++;
 			if ((bool)light)
 			{
 				light.Healed();

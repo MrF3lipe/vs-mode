@@ -276,7 +276,7 @@ internal class Stage
 		{
 			return;
 		}
-		if (!PvpManager.Enabled && game.Fighting && fighting != "" && fighting != "GG_Mighty_Zote" && !Card && game.ShowsHealth && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
+		if (!PvpManager.Duel && game.Fighting && fighting != "" && fighting != "GG_Mighty_Zote" && !Card && game.ShowsHealth && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
 		{
 			Health();
 		}
@@ -292,7 +292,7 @@ internal class Stage
 			});
 		}
 		float cx = Paint.W / 2f;
-		if (PvpManager.Enabled && PvpManager.InMatch && PvpManager.MatchEnded && PvpManager.P1Won)
+		if (PvpManager.Enabled && PvpManager.InMatch && PvpManager.MatchEnded && (PvpManager.P1Won || PvpManager.Coop))
 		{
 			float pt = Time.unscaledTime - PvpManager.EndedAt;
 			Paint.Fill(new Rect(0f, 0f, Paint.W, 1080f), new Color(0f, 0f, 0f, 0.45f * Part(pt, 0f, 0.45f)));
@@ -411,11 +411,18 @@ internal class Stage
 		Paint.Through(visible, 0f, () =>
 		{
 			Hall.Back(who.Colour, 1f, 1f, place, place ? Part(now, placeAt, 0.4f) : 0f);
-			if (PvpManager.Enabled)
+			if (PvpManager.Duel)
 			{
 				Hall.Hero2(PvpManager.P2FighterChoice, 1f, 1f, old, 99f);
 				Hall.Hero(who, 1f, 1f, old, 99f);
 				Hall.Names();
+			}
+			else if (PvpManager.Coop)
+			{
+				Hall.Foes(match.First, match.Second, 1f, 1f, 1f, old, old, 99f, 99f);
+				Hall.HeroesCoop(who, PvpManager.P2FighterChoice, 1f, 1f, 1f, old, old, 99f, 99f);
+				Hall.Names();
+				Hall.Team(game.Allies);
 			}
 			else
 			{

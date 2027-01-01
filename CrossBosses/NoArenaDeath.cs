@@ -19,8 +19,25 @@ internal static class NoArenaDeath
 		{
 			return true;
 		}
+		if (PvpManager.Coop && PvpManager.InMatch && !PvpManager.MatchEnded && PvpManager.P2 != null && !PvpManager.P2.Dead)
+		{
+			PvpManager.OnPlayer1DownInCoop();
+			__result = Empty();
+			return false;
+		}
+		if (PvpManager.Coop && PvpManager.InMatch)
+		{
+			PvpManager.OnCoopBothDefeated();
+			__result = Empty();
+			return false;
+		}
 		__result = Lost(Shell.Worn ? Shell.Worn.Who.Name : "Hornet");
 		return false;
+	}
+
+	private static IEnumerator Empty()
+	{
+		yield break;
 	}
 
 	internal static IEnumerator Lost(string who)

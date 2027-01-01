@@ -322,9 +322,11 @@ internal class HeroHit : MonoBehaviour
 		}
 		if ((!componentInParent || !Armour.Spared(componentInParent, base.gameObject)) && (Of == null || Of.May(gameObject)))
 		{
-			Strike(other.gameObject, base.gameObject, Power, Direction, 1f, full: true, Fixed, Earns);
+			bool p2Hit = PvpOwner != null;
+			Strike(other.gameObject, base.gameObject, Power, Direction, 1f, full: true, Fixed, p2Hit ? false : Earns);
 			if ((bool)componentInParent)
 			{
+				if (p2Hit && Earns) PvpOwner!.AddSilk(1);
 				OnHit?.Invoke(gameObject);
 			}
 		}

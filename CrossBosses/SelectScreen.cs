@@ -510,7 +510,7 @@ internal class SelectScreen
 			};
 			spots.Add(m3);
 			Row(970f, ("Controles", "Cambiar teclas y botones de Jugador 1 y Jugador 2", OpenControls), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), ("Leave", "Back to the title screen", Leave));
-			at = PvpManager.Enabled ? 1 : 0;
+			at = PvpManager.Coop ? 2 : (PvpManager.Duel ? 1 : 0);
 			break;
 		}
 		case Step.Fighter:
@@ -2313,7 +2313,8 @@ internal class SelectScreen
 			seenOther = other;
 			otherAt = unscaledTime;
 		}
-		bool preview2P = (this.step == Step.Mode) ? (at == 1) : PvpManager.Enabled;
+		bool previewDuel = (this.step == Step.Mode) ? (at == 1) : PvpManager.Duel;
+		bool previewCoop = (this.step == Step.Mode) ? (at == 2) : PvpManager.Coop;
 		bool showArena = (this.step == Step.Ready || this.step == Step.Arena || this.step == Step.Second || (this.step == Step.Support && aside));
 		string text = showArena ? Plan.Host : "";
 		if (seenArena != text)
@@ -2322,14 +2323,14 @@ internal class SelectScreen
 			arenaAt = unscaledTime;
 		}
 		Texture2D texture2D = ((text == "") ? null : Arenas.Picture(text));
-		bool mineBright = (this.step == Step.Mode || this.step == Step.Fighter || this.step == Step.Support || this.step == Step.Ready);
+		bool mineBright = (this.step == Step.Mode || this.step == Step.Fighter || (previewCoop && this.step == Step.Fighter2) || this.step == Step.Support || this.step == Step.Ready);
 		float num = dimMine.To(mineBright ? 1f : 0.62f, 10f);
 		float to;
 		if (this.step == Step.Mode)
 		{
 			to = 0.85f;
 		}
-		else if (this.step == Step.Fighter || (this.step == Step.Support && !aside))
+		else if (this.step == Step.Fighter || (previewCoop && this.step == Step.Fighter2) || (this.step == Step.Support && !aside))
 		{
 			to = 0f;
 		}
@@ -2342,17 +2343,30 @@ internal class SelectScreen
 			to = 1f;
 		}
 		float num2 = dimTheirs.To(to, 10f);
-		float visible = team.To((!preview2P && this.step != Step.Mode && this.step != Step.Fighter) ? 1 : 0, 10f);
+		float visible = team.To((!previewDuel && this.step != Step.Mode && this.step != Step.Fighter && this.step != Step.Fighter2) ? 1 : 0, 10f);
 		Hall.Back(shown.Colour, num, num2, texture2D, view.To(((bool)texture2D) ? 1 : 0, 7f) * Settle(Since(arenaAt, 0.35f)));
-		if (preview2P)
+		if (previewDuel)
 		{
 			Hall.Hero2(shown2, Settle(Since(who2At, 0.25f)) * num2, num2, unscaledTime - who2At, unscaledTime - lockedWho2);
+			Hall.Hero(shown, Settle(Since(whoAt, 0.25f)), num, unscaledTime - whoAt, unscaledTime - lockedWho);
+		}
+		else if (previewCoop)
+		{
+			Hall.Foes(second: (Early || this.step == Step.Mode || this.step == Step.Opponent) ? "" : other, first: foe, in1: Settle(Since(foeAt, 0.25f)), in2: Settle(Since(otherAt, 0.25f)), seen: num2, since1: unscaledTime - foeAt, since2: unscaledTime - otherAt, locked1: unscaledTime - lockedFoe, locked2: unscaledTime - lockedOther);
+			if (this.step == Step.Fighter)
+			{
+				Hall.Hero(shown, Settle(Since(whoAt, 0.25f)), num, unscaledTime - whoAt, unscaledTime - lockedWho);
+			}
+			else
+			{
+				Hall.HeroesCoop(shown, shown2, Settle(Since(whoAt, 0.25f)), Settle(Since(who2At, 0.25f)), num, unscaledTime - whoAt, unscaledTime - who2At, unscaledTime - lockedWho, unscaledTime - lockedWho2);
+			}
 		}
 		else
 		{
 			Hall.Foes(second: (Early || this.step == Step.Mode || this.step == Step.Opponent) ? "" : other, first: foe, in1: Settle(Since(foeAt, 0.25f)), in2: Settle(Since(otherAt, 0.25f)), seen: num2, since1: unscaledTime - foeAt, since2: unscaledTime - otherAt, locked1: unscaledTime - lockedFoe, locked2: unscaledTime - lockedOther);
+			Hall.Hero(shown, Settle(Since(whoAt, 0.25f)), num, unscaledTime - whoAt, unscaledTime - lockedWho);
 		}
-		Hall.Hero(shown, Settle(Since(whoAt, 0.25f)), num, unscaledTime - whoAt, unscaledTime - lockedWho);
 		Hall.Names();
 		Paint.Through(visible, 0f, () =>
 		{

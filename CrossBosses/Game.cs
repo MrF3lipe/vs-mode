@@ -2167,7 +2167,14 @@ public class Game : LiveMod
 				}
 				if (!PvpManager.Duel && over > (away ? 4f : f.Stay))
 				{
-					ReturnHome((away && Guest.Empty) ? "nobody came" : "bosses defeated", (!away || !Guest.Empty) ? Stage.Verdict.Won : Stage.Verdict.None);
+					if (PvpManager.Coop && (!away || !Guest.Empty))
+					{
+						PvpManager.OnCoopBossDefeated();
+					}
+					else
+					{
+						ReturnHome((away && Guest.Empty) ? "nobody came" : "bosses defeated", (!away || !Guest.Empty) ? Stage.Verdict.Won : Stage.Verdict.None);
+					}
 				}
 			}
 			yield return null;

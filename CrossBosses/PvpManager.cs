@@ -27,6 +27,7 @@ internal static class PvpManager
 	public static bool InMatch { get; private set; }
 	public static bool MatchEnded { get; private set; }
 	public static bool P1Won { get; private set; }
+	public static bool P1Down { get; private set; }
 	public static string WinnerTitle { get; private set; } = "";
 	public static string WinnerSub { get; private set; } = "";
 	public static float EndedAt { get; private set; } = -99f;
@@ -212,11 +213,20 @@ internal static class PvpManager
 
 		if (!MatchEnded && HeroController.instance != null)
 		{
-			if (Defeat.Now || HeroController.instance.cState.dead || (PlayerData.instance != null && PlayerData.instance.health <= 0))
+			bool p1Fallen = P1Down || Defeat.Now || HeroController.instance.cState.dead || (PlayerData.instance != null && PlayerData.instance.health <= 0);
+			if (p1Fallen)
 			{
-				if (!Coop || P2 == null || P2.Dead)
+				if (!Coop)
 				{
 					OnPlayer1Defeated();
+				}
+				else if (P2 == null || P2.Dead)
+				{
+					OnCoopBothDefeated();
+				}
+				else if (!P1Down)
+				{
+					OnPlayer1DownInCoop();
 				}
 			}
 		}
@@ -231,7 +241,18 @@ internal static class PvpManager
 
 		if (HeroController.instance != null && P2 != null)
 		{
-			PvpCamera.LateUpdate(HeroController.instance.transform, P2.transform, currentSpace);
+			if (Coop && P1Down && !P2.Dead)
+			{
+				PvpCamera.LateUpdate(P2.transform, P2.transform, currentSpace);
+			}
+			else if (Coop && P2.Dead && !P1Down)
+			{
+				PvpCamera.LateUpdate(HeroController.instance.transform, HeroController.instance.transform, currentSpace);
+			}
+			else
+			{
+				PvpCamera.LateUpdate(HeroController.instance.transform, P2.transform, currentSpace);
+			}
 		}
 	}
 
@@ -266,6 +287,7 @@ internal static class PvpManager
 		InMatch = true;
 		MatchEnded = false;
 		P1Won = false;
+		P1Down = false;
 		VictoryAsks = false;
 		VictoryPick = 0;
 		VictoryLeft = 10f;
@@ -390,9 +412,11 @@ internal static class PvpManager
 	public static void OnArenaLeft()
 	{
 		StopEndRoutine();
+		RestoreP1AfterCoop();
 		InMatch = false;
 		MatchEnded = false;
 		P1Won = false;
+		P1Down = false;
 		VictoryAsks = false;
 		WinnerTitle = "";
 		WinnerSub = "";
@@ -447,11 +471,14 @@ internal static class PvpManager
 		}
 		if (Coop)
 		{
-			bool p1Down = Defeat.Now || (HeroController.instance != null && HeroController.instance.cState.dead) || (PlayerData.instance != null && PlayerData.instance.health <= 0);
+			bool p1Down = P1Down || Defeat.Now || (HeroController.instance != null && HeroController.instance.cState.dead) || (PlayerData.instance != null && PlayerData.instance.health <= 0);
 			if (!p1Down)
 			{
+				Game.Log.LogInfo("[LocalPvP] Co-op: P2 fell, P1 still fighting.");
 				return;
 			}
+			OnCoopBothDefeated();
+			return;
 		}
 		MatchEnded = true;
 		P1Won = !Coop;
@@ -563,6 +590,98 @@ internal static class PvpManager
 		}
 	}
 
+	private static Collider2D? disabledP1HeroBox;
+
+	public static void OnPlayer1DownInCoop()
+	{
+		if (P1Down || !Coop || MatchEnded) return;
+		P1Down = true;
+		Game.Log.LogInfo("[LocalPvP] Co-op: P1 fell, P2 still fighting.");
+		HeroController? hc = HeroController.SilentInstance;
+		if (hc != null)
+		{
+			try
+			{
+				hc.cState.invulnerable = true;
+				hc.RelinquishControl();
+				Rigidbody2D? rb = hc.GetComponent<Rigidbody2D>();
+				if (rb != null) rb.linearVelocity = Vector2.zero;
+				HeroBox? hb = hc.GetComponentInChildren<HeroBox>(true);
+				if (hb != null)
+				{
+					Collider2D? col = hb.GetComponent<Collider2D>();
+					if (col != null) { disabledP1HeroBox = col; col.enabled = false; }
+				}
+				MeshRenderer? mr = hc.GetComponent<MeshRenderer>();
+				if (mr != null) mr.enabled = false;
+				if (Shell.Worn != null)
+				{
+					foreach (Renderer r in Shell.Worn.GetComponentsInChildren<Renderer>(true))
+					{
+						if (r != null) r.enabled = false;
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Game.Log.LogWarning($"[LocalPvP] OnPlayer1DownInCoop error: {ex.Message}");
+			}
+		}
+	}
+
+	private static void RestoreP1AfterCoop()
+	{
+		if (!P1Down && disabledP1HeroBox == null) return;
+		HeroController? hc = HeroController.SilentInstance;
+		try
+		{
+			if (disabledP1HeroBox != null) { disabledP1HeroBox.enabled = true; disabledP1HeroBox = null; }
+			if (hc != null)
+			{
+				hc.cState.invulnerable = false;
+				hc.RegainControl();
+				MeshRenderer? mr = hc.GetComponent<MeshRenderer>();
+				if (mr != null && !Shell.Worn) mr.enabled = true;
+				if (Shell.Worn != null)
+				{
+					foreach (Renderer r in Shell.Worn.GetComponentsInChildren<Renderer>(true))
+					{
+						if (r != null) r.enabled = true;
+					}
+				}
+			}
+		}
+		catch {}
+	}
+
+	public static void OnCoopBothDefeated()
+	{
+		if (MatchEnded) return;
+		MatchEnded = true;
+		P1Won = false;
+		WinnerTitle = "Derrota";
+		WinnerSub = "Ambos jugadores han caído";
+		EndedAt = Time.unscaledTime;
+		Game.Log.LogInfo($"[LocalPvP] Co-op defeat ({WinnerSub})");
+		StopEndRoutine();
+		endRoutine = game.StartCoroutine(P1VictoryRoutine());
+	}
+
+	public static void OnCoopBossDefeated()
+	{
+		if (MatchEnded) return;
+		MatchEnded = true;
+		P1Won = true;
+		string p1Name = Fighters.Now.Name;
+		string p2Name = P2 != null ? P2.Fighter.Name : P2FighterChoice.Name;
+		WinnerTitle = "¡Victoria!";
+		WinnerSub = $"{p1Name} y {p2Name} vencen al jefe";
+		EndedAt = Time.unscaledTime;
+		Game.Log.LogInfo($"[LocalPvP] Co-op victory ({WinnerSub})");
+		StopEndRoutine();
+		endRoutine = game.StartCoroutine(P1VictoryRoutine());
+	}
+
 	private static float aimAt;
 
 	internal static void AimBosses()
@@ -573,7 +692,7 @@ internal static class PvpManager
 		}
 		aimAt = Time.time + 0.35f;
 		bool p2Alive = !P2.Dead;
-		bool p1Alive = !(Defeat.Now || HeroController.instance.cState.dead || (PlayerData.instance != null && PlayerData.instance.health <= 0));
+		bool p1Alive = !(P1Down || Defeat.Now || HeroController.instance.cState.dead || (PlayerData.instance != null && PlayerData.instance.health <= 0));
 		foreach (HealthManager boss in UnityEngine.Object.FindObjectsByType<HealthManager>(FindObjectsSortMode.None))
 		{
 			if (boss == null || boss.GetComponent<PvpHurtbox>() != null || boss.hp <= 0)

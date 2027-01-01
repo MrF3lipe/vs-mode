@@ -93,7 +93,11 @@ internal sealed class PvpHud : MonoBehaviour
 		}
 
 		GameCameras gc = GameCameras.SilentInstance;
-		if (!gc || !gc.hudCanvasSlideOut)
+		if (!gc || !gc.hudCanvasSlideOut || !gc.hudCanvasSlideOut.gameObject.activeInHierarchy)
+		{
+			return;
+		}
+		if (Mathf.Abs(gc.hudCanvasSlideOut.transform.lossyScale.x) < 0.2f)
 		{
 			return;
 		}
@@ -275,15 +279,34 @@ internal sealed class PvpHud : MonoBehaviour
 		}
 		indexed.Sort((a, b) => a.idx.CompareTo(b.idx));
 
-		// If P2 MaxMasks exceeds native slot count, clone extra slots with same spacing
-		if (indexed.Count >= 2 && p2.MaxMasks > indexed.Count)
+		if (indexed.Count == 0)
 		{
-			Vector3 step = indexed[indexed.Count - 1].tr.localPosition - indexed[indexed.Count - 2].tr.localPosition;
+			foreach (Transform child in clone.GetComponentsInChildren<Transform>(true))
+			{
+				if (child != clone.transform && child.name.StartsWith("Health ", StringComparison.OrdinalIgnoreCase)
+					&& int.TryParse(child.name.Substring(7).Trim(), out int idx))
+				{
+					indexed.Add((idx, child));
+				}
+			}
+			indexed.Sort((a, b) => a.idx.CompareTo(b.idx));
+		}
+
+		if (indexed.Count >= 1 && p2.MaxMasks > indexed.Count)
+		{
+			Vector3 step = indexed.Count >= 2
+				? (indexed[indexed.Count - 1].tr.localPosition - indexed[indexed.Count - 2].tr.localPosition)
+				: new Vector3(0.94f, 0f, 0f);
+			if (step.sqrMagnitude < 0.01f)
+			{
+				step = new Vector3(0.94f, 0f, 0f);
+			}
 			Transform template = indexed[indexed.Count - 1].tr;
+			Transform parentForExtra = template.parent != null ? template.parent : clone.transform;
 			while (indexed.Count < p2.MaxMasks)
 			{
 				int nextIdx = indexed.Count + 1;
-				GameObject extra = UnityEngine.Object.Instantiate(template.gameObject, clone.transform);
+				GameObject extra = UnityEngine.Object.Instantiate(template.gameObject, parentForExtra);
 				extra.name = $"Health {nextIdx}";
 				extra.transform.localPosition = indexed[indexed.Count - 1].tr.localPosition + step;
 				indexed.Add((nextIdx, extra.transform));
@@ -563,6 +586,21 @@ internal sealed class PvpHud : MonoBehaviour
 		return true;
 	}
 
+	private void SyncMirrorPosition()
+	{
+		GameCameras gc = GameCameras.SilentInstance;
+		if (!gc || !gc.hudCamera || transform.parent == null) return;
+		Transform hudCanvas = transform.parent;
+		if (Mathf.Abs(hudCanvas.lossyScale.x) < 0.2f) return;
+		float dist = Mathf.Abs(hudCanvas.position.z - gc.hudCamera.transform.position.z);
+		Vector3 centerWorld = gc.hudCamera.ViewportToWorldPoint(new Vector3(0.5f, 0.5f, dist));
+		float centerLocalX = hudCanvas.InverseTransformPoint(centerWorld).x;
+		if (!float.IsNaN(centerLocalX) && !float.IsInfinity(centerLocalX))
+		{
+			transform.localPosition = new Vector3(2f * centerLocalX, 0f, 0f);
+		}
+	}
+
 	private void LateUpdate()
 	{
 		if (target == null || !PvpManager.Enabled || !PvpManager.InMatch)
@@ -570,6 +608,7 @@ internal sealed class PvpHud : MonoBehaviour
 			DestroyHud();
 			return;
 		}
+		SyncMirrorPosition();
 		UpdateMasks(target);
 		if (usesSilk || orbRoot == null)
 		{
