@@ -58,9 +58,11 @@ internal sealed class PvpFighter : MonoBehaviour
 	public int Silk { get; private set; }
 	public int MaxSilk => 18;
 	public bool Dead { get; private set; }
-	public bool ShouldRenderSprite => Dead || Time.time >= invulnUntil || ((int)(Time.time * 16f) % 2 == 0);
+	public string PvpClipHint { get; private set; } = "";
+	public bool ShouldRenderSprite => Dead || Time.time >= invulnUntil || Time.time < recoilFreezeUntil || ((int)(Time.time * 16f) % 2 == 0);
 
 	private float invulnUntil;
+	private float recoilFreezeUntil;
 	private float hitstunUntil;
 	private float attackCooldownUntil;
 	private float dashUntil;
@@ -68,10 +70,22 @@ internal sealed class PvpFighter : MonoBehaviour
 	private float bindUntil;
 	private int dashDir = 1;
 	private bool airJumpAvailable = true;
+	private bool wasOnGround = true;
+	private float airPeakY;
 	private GameObject? hurtboxObj;
-	private MeshRenderer? meshRenderer;
 
 	private const int TerrainMask = 256;
+
+	private Vector3 CenterPos
+	{
+		get
+		{
+			float h = Shell != null ? (Shell.From.Whole + 1.0f) : 1.0f;
+			return transform.position + new Vector3(0f, h * 0.5f, 0f);
+		}
+	}
+
+	private Vector3 FeetPos => Shell != null ? (Vector3)Shell.PvpFeet : transform.position;
 
 	public void Setup(Shell shell, Fighter fighter, PvpInput input, ArenaSpace space)
 	{
@@ -83,7 +97,9 @@ internal sealed class PvpFighter : MonoBehaviour
 		Masks = MaxMasks;
 		Silk = 9;
 		Dead = false;
-		meshRenderer = GetComponent<MeshRenderer>();
+		PvpClipHint = "";
+		wasOnGround = true;
+		airPeakY = transform.position.y;
 
 		CreateHurtbox();
 		Shell.PvpReveal();
@@ -106,6 +122,64 @@ internal sealed class PvpFighter : MonoBehaviour
 
 		PvpHurtbox hb = hurtboxObj.AddComponent<PvpHurtbox>();
 		hb.Owner = this;
+	}
+
+	private static void SpawnHeroVfx(GameObject? prefab, Vector3 pos, float facingDir = 0f, float autoDestroy = 1.8f)
+	{
+		if (prefab == null) return;
+		try
+		{
+			GameObject fx = Instantiate(prefab, pos, Quaternion.identity);
+			if (facingDir != 0f)
+			{
+				Vector3 ls = fx.transform.localScale;
+				fx.transform.localScale = new Vector3(Mathf.Abs(ls.x) * (facingDir < 0f ? -1f : 1f), ls.y, ls.z);
+			}
+			fx.SetActive(true);
+			foreach (ParticleSystem ps in fx.GetComponentsInChildren<ParticleSystem>(true))
+			{
+				ps.Play(true);
+			}
+			foreach (tk2dSpriteAnimator anim in fx.GetComponentsInChildren<tk2dSpriteAnimator>(true))
+			{
+				if (anim.DefaultClip != null) anim.PlayFromFrame(anim.DefaultClip, 0);
+			}
+			Destroy(fx, autoDestroy);
+		}
+		catch
+		{
+		}
+	}
+
+	private static void PlayHeroSound(HeroSounds sound)
+	{
+		try
+		{
+			HeroController hc = HeroController.SilentInstance;
+			if (!hc) return;
+			HeroAudioController audio = hc.GetComponent<HeroAudioController>();
+			if ((bool)audio) audio.PlaySound(sound);
+		}
+		catch
+		{
+		}
+	}
+
+	private void TriggerWhiteFlash(bool heal = false)
+	{
+		try
+		{
+			SpriteFlash sf = GetComponent<SpriteFlash>();
+			if ((bool)sf)
+			{
+				if (heal) sf.flashFocusHeal();
+				else sf.flashWhiteQuick();
+			}
+		}
+		catch
+		{
+		}
+		Shell?.Flash();
 	}
 
 	public bool PaySilk(int cost)
@@ -135,9 +209,11 @@ internal sealed class PvpFighter : MonoBehaviour
 		}
 		int dmg = Mathf.Max(1, PvpConfig.DamagePerHit.Value);
 		Masks = Mathf.Max(0, Masks - dmg);
-		invulnUntil = Time.time + 0.45f;
-		hitstunUntil = Time.time + 0.16f;
+		recoilFreezeUntil = Time.time + 0.08f;
+		hitstunUntil = Time.time + 0.24f;
+		invulnUntil = Time.time + 0.55f;
 		dashUntil = 0f;
+		bindUntil = 0f;
 
 		if (Shell.Moving)
 		{
@@ -153,18 +229,49 @@ internal sealed class PvpFighter : MonoBehaviour
 		{
 			pushDir = (direction > 90f && direction < 270f) ? -1f : 1f;
 		}
-		Shell.PvpSpeed(pushDir * 11f, 7f);
-		Shell.Flash();
 
-		if (HeroController.instance != null)
+		HeroControllerStates s = Shell.PvpState;
+		s.dashing = false;
+		s.recoilFrozen = true;
+		s.recoiling = true;
+		s.invulnerable = true;
+		PvpClipHint = "Recoil";
+
+		Shell.PvpSpeed(pushDir * 13.5f, 8.5f);
+		TriggerWhiteFlash(heal: false);
+
+		HeroController hc = HeroController.SilentInstance;
+		if ((bool)hc)
 		{
-			HeroController.instance.AddSilk(1, false);
+			GameObject? hitFx = (dmg >= 2 && hc.takeHitDoubleEffectPrefab != null)
+				? hc.takeHitDoubleEffectPrefab
+				: hc.takeHitSingleEffectPrefab;
+			SpawnHeroVfx(hitFx, CenterPos, pushDir, 1.5f);
+			hc.AddSilk(1, false);
+		}
+
+		PlayHeroSound(HeroSounds.TAKE_HIT);
+		Shell.PvpCry();
+
+		try
+		{
+			GameManager.SilentInstance?.FreezeMoment(FreezeMomentTypes.HeroDamageShort);
+		}
+		catch
+		{
 		}
 
 		if (Masks <= 0)
 		{
 			Dead = true;
-			Shell.PvpSpeed(pushDir * 8f, 5f);
+			s.dead = true;
+			PvpClipHint = "Death";
+			Shell.PvpSpeed(pushDir * 9f, 6f);
+			if ((bool)hc)
+			{
+				SpawnHeroVfx(hc.heroDeathNonLethalPrefab ?? hc.heroDeathPrefab, CenterPos, 0f, 3.0f);
+				hc.deathAudioTable?.SpawnAndPlayOneShot(CenterPos);
+			}
 			PvpManager.OnPlayer2Defeated();
 		}
 	}
@@ -176,7 +283,11 @@ internal sealed class PvpFighter : MonoBehaviour
 			return;
 		}
 
-
+		HeroControllerStates s = Shell.PvpState;
+		s.dead = Dead;
+		s.invulnerable = Time.time < invulnUntil;
+		s.recoilFrozen = Time.time < recoilFreezeUntil;
+		s.recoiling = Time.time < hitstunUntil;
 
 		if (Dead || PvpManager.MatchEnded || GameManager.instance.isPaused)
 		{
@@ -187,19 +298,47 @@ internal sealed class PvpFighter : MonoBehaviour
 		Input.Poll();
 
 		Rigidbody2D body = Shell.PvpBody;
-		HeroControllerStates s = Shell.PvpState;
 		Vector2 feet = Shell.PvpFeet;
-		s.onGround = body.linearVelocity.y < 0.5f && (bool)Physics2D.OverlapBox(feet + Vector2.down * 0.28f, new Vector2(0.6f, 0.14f), 0f, TerrainMask);
-		if (s.onGround)
+		bool grounded = body.linearVelocity.y < 0.5f && (bool)Physics2D.OverlapBox(feet + Vector2.down * 0.28f, new Vector2(0.6f, 0.14f), 0f, TerrainMask);
+		s.onGround = grounded;
+
+		HeroController hc = HeroController.SilentInstance;
+		if (grounded)
 		{
 			airJumpAvailable = true;
+			if (!wasOnGround)
+			{
+				bool hardLand = (airPeakY - transform.position.y) > 9f;
+				if ((bool)hc)
+				{
+					SpawnHeroVfx(hardLand ? (hc.hardLandingEffectPrefab ?? hc.softLandingEffectPrefab) : hc.softLandingEffectPrefab, FeetPos, 0f, 1.2f);
+				}
+				if (!Shell.PvpSound("Land"))
+				{
+					PlayHeroSound(hardLand ? HeroSounds.HARD_LANDING : HeroSounds.SOFT_LANDING);
+				}
+			}
+			airPeakY = transform.position.y;
 		}
+		else
+		{
+			if (transform.position.y > airPeakY) airPeakY = transform.position.y;
+		}
+		wasOnGround = grounded;
 
 		ClampToArena();
 
-		if (Time.time < hitstunUntil || Time.time < bindUntil)
+		if (Time.time < hitstunUntil)
 		{
 			s.dashing = false;
+			PvpClipHint = "Recoil";
+			return;
+		}
+
+		if (Time.time < bindUntil)
+		{
+			s.dashing = false;
+			PvpClipHint = s.onGround ? "BindCharge Ground" : "BindCharge Air";
 			return;
 		}
 
@@ -207,6 +346,7 @@ internal sealed class PvpFighter : MonoBehaviour
 		if (Time.time < dashUntil)
 		{
 			s.dashing = true;
+			PvpClipHint = s.onGround ? "Dash" : "Air Dash";
 			body.gravityScale = 0f;
 			Shell.PvpSpeed(dashDir * 27f, 0f);
 			return;
@@ -214,11 +354,14 @@ internal sealed class PvpFighter : MonoBehaviour
 		else if (s.dashing)
 		{
 			s.dashing = false;
+			PvpClipHint = "";
 			if (!Shell.PvpHolding)
 			{
 				body.gravityScale = 0.79f;
 			}
 		}
+
+		PvpClipHint = "";
 
 		// If a fighter skill coroutine is currently controlling the body, don't override physics
 		if (Shell.Moving)
@@ -248,11 +391,20 @@ internal sealed class PvpFighter : MonoBehaviour
 			{
 				Shell.PvpSpeed(body.linearVelocity.x, 19.5f);
 				s.onGround = false;
+				wasOnGround = false;
+				if ((bool)hc) SpawnHeroVfx(hc.jumpEffectPrefab != null ? hc.jumpEffectPrefab.gameObject : null, FeetPos, 0f, 1.2f);
+				if (!Shell.PvpSound("Jump")) PlayHeroSound(HeroSounds.JUMP);
 			}
 			else if (airJumpAvailable)
 			{
 				airJumpAvailable = false;
 				Shell.PvpSpeed(body.linearVelocity.x, 17.5f);
+				if ((bool)hc)
+				{
+					SpawnHeroVfx(hc.doubleJumpEffectPrefab != null ? hc.doubleJumpEffectPrefab : (hc.jumpEffectPrefab != null ? hc.jumpEffectPrefab.gameObject : null), FeetPos, 0f, 1.2f);
+					if (hc.doubleJumpClip != null) AudioSource.PlayClipAtPoint(hc.doubleJumpClip, CenterPos, 0.85f);
+					else PlayHeroSound(HeroSounds.JUMP);
+				}
 			}
 		}
 		else if (Input.JumpReleased && body.linearVelocity.y > 6f)
@@ -268,8 +420,26 @@ internal sealed class PvpFighter : MonoBehaviour
 			dashUntil = Time.time + 0.16f;
 			dashCooldownUntil = Time.time + 0.55f;
 			s.dashing = true;
+			PvpClipHint = s.onGround ? "Dash" : "Air Dash";
 			body.gravityScale = 0f;
 			Shell.PvpSpeed(dashDir * 27f, 0f);
+
+			if ((bool)hc)
+			{
+				SpawnHeroVfx(hc.dashBurstPrefab, CenterPos, dashDir, 1.2f);
+				if (!s.onGround && hc.airDashEffect != null)
+				{
+					SpawnHeroVfx(hc.airDashEffect, CenterPos, dashDir, 1.2f);
+				}
+				else if (hc.dashParticles != null)
+				{
+					SpawnHeroVfx(hc.dashParticles.gameObject, CenterPos, dashDir, 1.2f);
+				}
+			}
+			if (!Shell.PvpSound("Evade") && !Shell.PvpSound("Dash"))
+			{
+				PlayHeroSound(HeroSounds.DASH);
+			}
 			return;
 		}
 
@@ -278,8 +448,14 @@ internal sealed class PvpFighter : MonoBehaviour
 		{
 			Masks = Mathf.Min(MaxMasks, Masks + 2);
 			bindUntil = Time.time + 0.45f;
+			PvpClipHint = "BindCharge Ground";
 			Shell.PvpSpeed(0f, 0f);
-			Shell.Flash();
+			TriggerWhiteFlash(heal: true);
+			if ((bool)hc)
+			{
+				SpawnHeroVfx(hc.canBindEffect, CenterPos, 0f, 1.6f);
+			}
+			Shell.PvpSound("Bind");
 			return;
 		}
 

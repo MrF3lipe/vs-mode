@@ -563,7 +563,6 @@ public class Game : LiveMod
 		stage.Announced();
 		menu.Draw();
 		stage.Draw();
-		PvpHud.Draw();
 		Note.Draw();
 		Loading.Draw();
 		remote.Draw();

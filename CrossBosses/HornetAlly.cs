@@ -44,23 +44,17 @@ internal class HornetAlly : Shell
 
 	protected override string Pose(string hers, HeroControllerStates s, Vector2 speed)
 	{
-		if (!Leaving)
+		if (Leaving) return "Super Jump Loop";
+		if (s.dead) return "Recoil";
+		if (s.recoilFrozen || s.recoiling) return "Recoil";
+		if (hers == "BindCharge Ground" || hers == "BindCharge Air")
 		{
-			if (!s.onGround)
-			{
-				if (!(speed.y > 0f))
-				{
-					return "Fall";
-				}
-				return "Airborne";
-			}
-			if (!(Mathf.Abs(speed.x) > 0.5f))
-			{
-				return "Idle";
-			}
-			return "Run";
+			return s.onGround ? "BindCharge Ground" : "BindCharge Air";
 		}
-		return "Super Jump Loop";
+		if (s.dashing) return s.onGround ? "Dash" : "Air Dash";
+		if (!s.onGround) return (speed.y > 0f) ? "Airborne" : "Fall";
+		if (Mathf.Abs(speed.x) > 0.5f) return "Run";
+		return "Idle";
 	}
 
 	protected override void End()
@@ -721,6 +715,11 @@ internal class HornetAlly : Shell
 
 	protected override void Cry()
 	{
+		HeroController hc = HeroController.SilentInstance;
+		if ((bool)hc && hc.woundAudioTable != null)
+		{
+			hc.woundAudioTable.SpawnAndPlayOneShot(Me.position);
+		}
 	}
 
 	internal override bool Instead(HeroSounds what)

@@ -1,292 +1,126 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
-using GlobalEnums;
 using UnityEngine;
 
 namespace CrossBosses;
 
-internal static class PvpHud
+internal sealed class PvpHud : MonoBehaviour
 {
-	private static Texture2D? whiteTex;
-	private static Texture2D? nativeFullMask;
-	private static Texture2D? nativeEmptyMask;
-	private static Texture2D? nativeCrestFrame;
-	private static Texture2D? fallbackFullMask;
-	private static Texture2D? fallbackEmptyMask;
-	private static Texture2D? soulOrbRingTex;
-	private static Texture2D? soulOrbFillTex;
-	private static Material? liftMat;
+	private static PvpHud? current;
+	private static GameObject? staging;
 
-	private static float nextProbe;
-	private static int lastMasks = -1;
-	private static float hurtUntil = -10f;
-	private static float healUntil = -10f;
+	private PvpFighter? target;
+	private bool usesSilk;
 
-	private static void EnsureFallbacks()
+	// Native cloned masks
+	private readonly List<MaskSlot> masks = new List<MaskSlot>();
+	private int lastMasks = -1;
+
+	// Native cloned Silk Spool (Silk fighters)
+	private readonly List<SilkChunkSlot> silkChunks = new List<SilkChunkSlot>();
+	private int lastSilk = -1;
+	private bool lastSilkGlowing;
+
+	// Native cloned Soul Orb (Soul fighters — exact clone of VS Mode Orb.cs)
+	private Transform? orbRoot;
+	private Vector3 orbHome;
+	private Transform? orbLiquid;
+	private tk2dBaseSprite? orbWater;
+	private Renderer? orbWaterDrawn;
+	private tk2dBaseSprite? orbEyes;
+	private GameObject? orbFull;
+	private GameObject? orbBurst;
+	private Renderer? orbFlash;
+	private ParticleSystem? orbGlitter;
+	private Transform[] orbVessels = Array.Empty<Transform>();
+	private readonly int[] orbParts = new int[3] { -1, -1, -1 };
+	private float orbLevel = -1f;
+	private float orbLight;
+	private int orbHad = -1;
+
+	private sealed class MaskSlot
 	{
-		if (whiteTex == null)
-		{
-			whiteTex = new Texture2D(1, 1, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
-			whiteTex.SetPixel(0, 0, Color.white);
-			whiteTex.Apply();
-		}
-		if (fallbackFullMask == null)
-		{
-			fallbackFullMask = BuildMaskTexture(new Color(0.95f, 0.94f, 0.91f, 1f), new Color(0.14f, 0.12f, 0.15f, 1f), filled: true);
-		}
-		if (fallbackEmptyMask == null)
-		{
-			fallbackEmptyMask = BuildMaskTexture(new Color(0.16f, 0.15f, 0.18f, 0.85f), new Color(0.45f, 0.43f, 0.46f, 0.8f), filled: false);
-		}
-		if (soulOrbRingTex == null)
-		{
-			soulOrbRingTex = BuildOrbTexture(ringOnly: true);
-		}
-		if (soulOrbFillTex == null)
-		{
-			soulOrbFillTex = BuildOrbTexture(ringOnly: false);
-		}
+		public GameObject Root = null!;
+		public tk2dSpriteAnimator? Anim;
+		public Renderer? Rend;
+		public ParticleSystem[] Particles = Array.Empty<ParticleSystem>();
+		public string ClipIdle = "";
+		public string ClipEmpty = "";
+		public string ClipBreak = "";
+		public string ClipRefill = "";
 	}
 
-	private static void ProbeNativeSprites()
+	private sealed class SilkChunkSlot
 	{
-		if (nativeFullMask != null && nativeEmptyMask != null && nativeCrestFrame != null)
-		{
-			return;
-		}
-		if (Time.unscaledTime < nextProbe)
-		{
-			return;
-		}
-		nextProbe = Time.unscaledTime + 1.0f;
+		public GameObject Root = null!;
+		public tk2dSpriteAnimator? Anim;
+		public Renderer? Rend;
+		public string ClipIdle = "";
+		public string ClipGlow = "";
+		public string ClipUp = "";
+		public string ClipDown = "";
+	}
 
+	public static void Reset()
+	{
+		DestroyHud();
+	}
+
+	public static void DestroyHud()
+	{
+		if ((bool)current)
+		{
+			UnityEngine.Object.Destroy(current.gameObject);
+		}
+		current = null;
+	}
+
+	public static void EnsureCreated()
+	{
+		if (!PvpManager.Enabled || !PvpManager.InMatch || PvpManager.P2 == null)
+		{
+			if ((bool)current)
+			{
+				DestroyHud();
+			}
+			return;
+		}
+		if ((bool)current && current.target == PvpManager.P2)
+		{
+			return;
+		}
+
+		GameCameras gc = GameCameras.SilentInstance;
+		if (!gc || !gc.hudCanvasSlideOut)
+		{
+			return;
+		}
+
+		DestroyHud();
 		try
 		{
-			GameCameras? gc = GameCameras.SilentInstance;
-			if (!gc || !gc.hudCanvasSlideOut) return;
-			Transform root = gc.hudCanvasSlideOut.transform;
-
-			if (nativeFullMask == null || nativeEmptyMask == null)
-			{
-				foreach (tk2dBaseSprite sp in root.GetComponentsInChildren<tk2dBaseSprite>(includeInactive: true))
-				{
-					if (!sp) continue;
-					string n = sp.name.ToLowerInvariant();
-					bool isHealth = n == "health" || n.StartsWith("health ", StringComparison.Ordinal) || n.StartsWith("health_", StringComparison.Ordinal);
-					if (!isHealth) continue;
-					if (sp.GetComponentInParent<BlueHealth>() != null) continue;
-
-					tk2dSpriteAnimator anim = sp.GetComponent<tk2dSpriteAnimator>();
-					if (nativeFullMask == null)
-					{
-						tk2dSpriteDefinition? def = FindClipDef(anim, "Idle", contains: true) ?? sp.GetCurrentSpriteDef();
-						nativeFullMask = RasterizeDef(def, 96);
-					}
-					if (nativeEmptyMask == null)
-					{
-						tk2dSpriteDefinition? def = FindClipDef(anim, "empty", contains: true);
-						nativeEmptyMask = RasterizeDef(def, 96);
-					}
-					if (nativeFullMask != null && nativeEmptyMask != null) break;
-				}
-			}
-
-			if (nativeCrestFrame == null)
-			{
-				BindOrbHudFrame frame = root.GetComponentInChildren<BindOrbHudFrame>(includeInactive: true);
-				if (frame != null)
-				{
-					tk2dSpriteAnimator anim = frame.GetComponent<tk2dSpriteAnimator>();
-					tk2dSpriteDefinition? def = null;
-					if (anim != null && anim.CurrentClip != null && anim.CurrentClip.frames != null && anim.CurrentClip.frames.Length > 0)
-					{
-						var f0 = anim.CurrentClip.frames[0];
-						if (f0.spriteCollection != null && f0.spriteCollection.inst != null && f0.spriteId >= 0 && f0.spriteId < f0.spriteCollection.inst.spriteDefinitions.Length)
-						{
-							def = f0.spriteCollection.inst.spriteDefinitions[f0.spriteId];
-						}
-					}
-					if (def == null)
-					{
-						tk2dBaseSprite bsp = frame.GetComponent<tk2dBaseSprite>();
-						if (bsp != null) def = bsp.GetCurrentSpriteDef();
-					}
-					if (def == null && anim != null)
-					{
-						def = FindClipDef(anim, "Idle", contains: true);
-					}
-					nativeCrestFrame = RasterizeDef(def, 160);
-				}
-			}
+			Build(gc, PvpManager.P2);
 		}
 		catch (Exception ex)
 		{
-			Game.Log.LogWarning($"[LocalPvP] HUD sprite probe warning: {ex.Message}");
+			Game.Log.LogError($"[LocalPvP] Native P2 HUD build failed: {ex}");
 		}
 	}
 
-	private static tk2dSpriteDefinition? FindClipDef(tk2dSpriteAnimator? anim, string part, bool contains)
+	private static Transform GetStaging()
 	{
-		if (anim == null || anim.Library == null || anim.Library.clips == null) return null;
-		foreach (var clip in anim.Library.clips)
+		if (!staging)
 		{
-			if (clip == null || string.IsNullOrEmpty(clip.name) || clip.frames == null || clip.frames.Length == 0) continue;
-			bool match = contains
-				? clip.name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0
-				: string.Equals(clip.name, part, StringComparison.OrdinalIgnoreCase);
-			if (!match) continue;
-			var f0 = clip.frames[0];
-			if (f0.spriteCollection == null || f0.spriteCollection.inst == null) continue;
-			var defs = f0.spriteCollection.inst.spriteDefinitions;
-			if (defs != null && f0.spriteId >= 0 && f0.spriteId < defs.Length)
-			{
-				return defs[f0.spriteId];
-			}
+			staging = new GameObject("PvpHudStaging");
+			staging.SetActive(false);
+			UnityEngine.Object.DontDestroyOnLoad(staging);
 		}
-		return null;
+		return staging.transform;
 	}
 
-	private static Texture2D? RasterizeDef(tk2dSpriteDefinition? d, int maxDim)
-	{
-		if (d == null || d.positions == null || d.uvs == null || d.indices == null || d.indices.Length < 3) return null;
-		Material? mat = d.materialInst ? d.materialInst : d.material;
-		if (mat == null || mat.mainTexture == null) return null;
-
-		float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
-		for (int i = 0; i < d.positions.Length; i++)
-		{
-			Vector3 p = d.positions[i];
-			if (p.x < minX) minX = p.x;
-			if (p.x > maxX) maxX = p.x;
-			if (p.y < minY) minY = p.y;
-			if (p.y > maxY) maxY = p.y;
-		}
-		float bw = maxX - minX;
-		float bh = maxY - minY;
-		if (bw <= 0.0001f || bh <= 0.0001f) return null;
-
-		float aspect = bw / bh;
-		int w = (aspect >= 1f) ? maxDim : Mathf.Max(8, Mathf.RoundToInt(maxDim * aspect));
-		int h = (aspect >= 1f) ? Mathf.Max(8, Mathf.RoundToInt(maxDim / aspect)) : maxDim;
-
-		if (liftMat == null)
-		{
-			Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Transparent");
-			if (sh == null) return null;
-			liftMat = new Material(sh) { hideFlags = HideFlags.DontSave };
-		}
-
-		RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
-		RenderTexture prev = RenderTexture.active;
-		try
-		{
-			RenderTexture.active = rt;
-			GL.Clear(true, true, Color.clear);
-			GL.PushMatrix();
-			GL.LoadPixelMatrix(0f, w, h, 0f);
-			liftMat.mainTexture = mat.mainTexture;
-			liftMat.SetPass(0);
-			GL.Begin(GL.TRIANGLES);
-			GL.Color(Color.white);
-			for (int i = 0; i < d.indices.Length; i++)
-			{
-				int idx = d.indices[i];
-				GL.TexCoord(d.uvs[idx]);
-				float vx = (d.positions[idx].x - minX) / bw * w;
-				float vy = h - (d.positions[idx].y - minY) / bh * h;
-				GL.Vertex3(vx, vy, 0f);
-			}
-			GL.End();
-			GL.PopMatrix();
-
-			Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
-			{
-				filterMode = FilterMode.Bilinear,
-				wrapMode = TextureWrapMode.Clamp,
-				hideFlags = HideFlags.DontSave
-			};
-			tex.ReadPixels(new Rect(0f, 0f, w, h), 0, 0);
-			tex.Apply();
-			return tex;
-		}
-		finally
-		{
-			RenderTexture.active = prev;
-			RenderTexture.ReleaseTemporary(rt);
-		}
-	}
-
-	private static Texture2D BuildMaskTexture(Color fill, Color border, bool filled)
-	{
-		const int w = 36;
-		const int h = 44;
-		var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
-		{
-			filterMode = FilterMode.Bilinear,
-			wrapMode = TextureWrapMode.Clamp,
-			hideFlags = HideFlags.DontSave
-		};
-		float cx = w * 0.5f;
-		float cy = h * 0.52f;
-		float rx = w * 0.36f;
-		float ry = h * 0.42f;
-		for (int y = 0; y < h; y++)
-		{
-			for (int x = 0; x < w; x++)
-			{
-				float dx = (x - cx) / rx;
-				float dy = (y - cy) / ry;
-				float taper = (y < cy) ? (1f + (cy - y) / (h * 1.4f)) : 1f;
-				float d = (dx * taper) * (dx * taper) + dy * dy;
-				if (d <= 0.76f) tex.SetPixel(x, y, filled ? fill : new Color(fill.r, fill.g, fill.b, 0.35f));
-				else if (d <= 1.0f) tex.SetPixel(x, y, border);
-				else tex.SetPixel(x, y, Color.clear);
-			}
-		}
-		tex.Apply();
-		return tex;
-	}
-
-	private static Texture2D BuildOrbTexture(bool ringOnly)
-	{
-		const int size = 96;
-		var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
-		{
-			filterMode = FilterMode.Bilinear,
-			wrapMode = TextureWrapMode.Clamp,
-			hideFlags = HideFlags.DontSave
-		};
-		float c = size * 0.5f;
-		float rOuter = size * 0.46f;
-		float rInner = size * 0.39f;
-		for (int y = 0; y < size; y++)
-		{
-			for (int x = 0; x < size; x++)
-			{
-				float dist = Mathf.Sqrt((x - c) * (x - c) + (y - c) * (y - c));
-				if (ringOnly)
-				{
-					if (dist <= rOuter && dist >= rInner)
-						tex.SetPixel(x, y, new Color(0.92f, 0.91f, 0.88f, 0.95f));
-					else if (dist < rInner)
-						tex.SetPixel(x, y, new Color(0.05f, 0.06f, 0.09f, 0.78f));
-					else
-						tex.SetPixel(x, y, Color.clear);
-				}
-				else
-				{
-					if (dist <= rInner - 1.5f)
-						tex.SetPixel(x, y, Color.white);
-					else
-						tex.SetPixel(x, y, Color.clear);
-				}
-			}
-		}
-		tex.Apply();
-		return tex;
-	}
-
-	private static bool UsesSilkHud(PvpFighter p2)
+	private static bool FighterUsesSilk(PvpFighter p2)
 	{
 		if (p2.Fighter != null && p2.Fighter.Soul == "Silk")
 		{
@@ -299,181 +133,684 @@ internal static class PvpHud
 		return false;
 	}
 
-	public static void Reset()
+	private static void Build(GameCameras gc, PvpFighter p2)
 	{
-		lastMasks = -1;
-		hurtUntil = -10f;
-		healUntil = -10f;
+		Transform hudCanvas = gc.hudCanvasSlideOut.transform;
+		float centerLocalX = 0f;
+		if ((bool)gc.hudCamera)
+		{
+			float dist = Mathf.Abs(hudCanvas.position.z - gc.hudCamera.transform.position.z);
+			Vector3 centerWorld = gc.hudCamera.ViewportToWorldPoint(new Vector3(0.5f, 0.5f, dist));
+			centerLocalX = hudCanvas.InverseTransformPoint(centerWorld).x;
+		}
+
+		GameObject root = new GameObject("PvpP2HudRoot");
+		root.layer = hudCanvas.gameObject.layer;
+		root.transform.SetParent(hudCanvas, worldPositionStays: false);
+		root.transform.localPosition = new Vector3(2f * centerLocalX, 0f, 0f);
+		root.transform.localRotation = Quaternion.identity;
+		root.transform.localScale = new Vector3(-1f, 1f, 1f);
+
+		PvpHud hud = root.AddComponent<PvpHud>();
+		hud.target = p2;
+		hud.usesSilk = FighterUsesSilk(p2);
+
+		hud.CloneNativeHealth(hudCanvas, p2);
+		if (hud.usesSilk)
+		{
+			hud.CloneNativeSilkHud(hudCanvas, p2);
+		}
+		else
+		{
+			if (!hud.CloneNativeSoulOrb(p2))
+			{
+				hud.CloneNativeSilkHud(hudCanvas, p2);
+			}
+		}
+
+		// Un-mirror any text components inside the mirrored HUD so text/numbers read normally
+		foreach (Component comp in root.GetComponentsInChildren<Component>(includeInactive: true))
+		{
+			if (comp != null && comp.GetType().Name.Contains("TextMeshPro"))
+			{
+				Vector3 s = comp.transform.localScale;
+				comp.transform.localScale = new Vector3(-Mathf.Abs(s.x), s.y, s.z);
+			}
+		}
+		foreach (TextMesh tm in root.GetComponentsInChildren<TextMesh>(includeInactive: true))
+		{
+			Vector3 s = tm.transform.localScale;
+			tm.transform.localScale = new Vector3(-Mathf.Abs(s.x), s.y, s.z);
+		}
+
+		current = hud;
+		Game.Log.LogInfo($"[LocalPvP] Built native cloned P2 HUD for {p2.Fighter?.Name} (silk={hud.usesSilk}, masks={hud.masks.Count}, chunks={hud.silkChunks.Count}, soulOrb={hud.orbRoot != null}, centerLocalX={centerLocalX:0.00}).");
 	}
 
-	public static void Draw()
+	private static void StripP1Behaviours(GameObject go)
 	{
-		if (Event.current == null || Event.current.type != EventType.Repaint) return;
-		if (!PvpManager.Enabled || !PvpManager.InMatch || PvpManager.P2 == null) return;
-		if (GameManager.SilentInstance != null && GameManager.SilentInstance.isPaused) return;
-		if (HudGlobalHide.IsHidden) return;
-
-		PvpFighter p2 = PvpManager.P2;
-		EnsureFallbacks();
-		ProbeNativeSprites();
-
-		if (lastMasks >= 0)
+		foreach (PlayMakerFSM fsm in go.GetComponentsInChildren<PlayMakerFSM>(includeInactive: true))
 		{
-			if (p2.Masks < lastMasks) hurtUntil = Time.unscaledTime + 0.35f;
-			else if (p2.Masks > lastMasks) healUntil = Time.unscaledTime + 0.35f;
+			UnityEngine.Object.DestroyImmediate(fsm);
 		}
-		lastMasks = p2.Masks;
-
-		float scale = Mathf.Clamp(Screen.height / 1080f, 0.55f, 2.2f);
-		float marginX = 48f * scale;
-		float marginY = 38f * scale;
-		float rightEdge = Screen.width - marginX;
-		float topEdge = marginY;
-
-		bool usesSilk = UsesSilkHud(p2);
-		bool hurtFlash = Time.unscaledTime < hurtUntil;
-		bool healFlash = Time.unscaledTime < healUntil;
-
-		Color savedColor = GUI.color;
-		try
+		foreach (MonoBehaviour mb in go.GetComponentsInChildren<MonoBehaviour>(includeInactive: true))
 		{
-			// 1. Far-right emblem: Mirrored native Crest/BindOrb frame (Silk fighters) OR Soul Vessel Orb (Soul fighters)
-			float emblemW = 92f * scale;
-			float emblemH = 92f * scale;
-			float emblemX = rightEdge - emblemW;
-			float emblemY = topEdge - 6f * scale;
-
-			if (usesSilk)
+			if (!mb) continue;
+			if (mb is tk2dBaseSprite || mb is tk2dSpriteAnimator || mb.GetType().Name.Contains("TextMeshPro") || mb is PvpHud)
 			{
-				Texture2D? crestTex = nativeCrestFrame;
-				if (crestTex != null)
-				{
-					GUI.color = new Color(0f, 0f, 0f, 0.45f);
-					GUI.DrawTextureWithTexCoords(
-						new Rect(emblemX + 2f * scale, emblemY + 3f * scale, emblemW, emblemH),
-						crestTex,
-						new Rect(1f, 0f, -1f, 1f));
+				continue;
+			}
+			string typeName = mb.GetType().Name;
+			if (typeName == "EventRegister" || typeName == "DeactivateAfter2dtkAnimation"
+				|| typeName == "SilkSpool" || typeName == "SilkChunk"
+				|| typeName == "BindOrbHudFrame" || typeName == "HudScalePositioner"
+				|| typeName == "HudGlobalHide" || typeName == "ToolHudIcon"
+				|| typeName == "RadialHudIcon" || typeName == "DeliveryHudIcon"
+				|| typeName == "Orb" || typeName.Contains("Health") || typeName.Contains("Hud"))
+			{
+				UnityEngine.Object.DestroyImmediate(mb);
+			}
+		}
+	}
 
-					GUI.color = p2.Dead ? new Color(0.6f, 0.6f, 0.65f, 0.75f) : Color.white;
-					GUI.DrawTextureWithTexCoords(
-						new Rect(emblemX, emblemY, emblemW, emblemH),
-						crestTex,
-						new Rect(1f, 0f, -1f, 1f));
+	private static string PickClip(tk2dSpriteAnimator? anim, params string[] candidates)
+	{
+		if (!anim || !anim.Library) return "";
+		foreach (string c in candidates)
+		{
+			if (anim.GetClipByName(c) != null) return c;
+		}
+		// Case-insensitive substring fallback
+		var clips = anim.Library.clips;
+		if (clips != null)
+		{
+			foreach (string c in candidates)
+			{
+				var match = clips.FirstOrDefault(cl => cl != null && !string.IsNullOrEmpty(cl.name) && cl.name.IndexOf(c, StringComparison.OrdinalIgnoreCase) >= 0);
+				if (match != null) return match.name;
+			}
+		}
+		return "";
+	}
+
+	private void CloneNativeHealth(Transform hudCanvas, PvpFighter p2)
+	{
+		Transform? healthOrig = hudCanvas.Find("Health");
+		if (healthOrig == null)
+		{
+			foreach (Transform child in hudCanvas)
+			{
+				if (child.Find("Health 1") != null)
+				{
+					healthOrig = child;
+					break;
 				}
 			}
-			else
+		}
+		if (healthOrig == null)
+		{
+			Game.Log.LogWarning("[LocalPvP] Could not locate native Health HUD under hudCanvasSlideOut.");
+			return;
+		}
+
+		GameObject clone = UnityEngine.Object.Instantiate(healthOrig.gameObject, GetStaging());
+		clone.name = "P2 Health";
+		StripP1Behaviours(clone);
+
+		// Collect indexed Health 1..N children
+		var indexed = new List<(int idx, Transform tr)>();
+		foreach (Transform child in clone.transform)
+		{
+			if (child.name.StartsWith("Health ", StringComparison.OrdinalIgnoreCase)
+				&& int.TryParse(child.name.Substring(7).Trim(), out int idx))
 			{
-				// Soul Vessel Orb (mirrors Hollow Knight / VS Mode Orb style for Soul fighters)
-				float fillRatio = (p2.MaxSilk > 0) ? Mathf.Clamp01((float)p2.Silk / p2.MaxSilk) : 0f;
-				bool canFocus = p2.Silk >= 3;
-				if (soulOrbRingTex != null)
-				{
-					GUI.color = new Color(0f, 0f, 0f, 0.45f);
-					GUI.DrawTexture(new Rect(emblemX + 2f * scale, emblemY + 3f * scale, emblemW, emblemH), soulOrbRingTex);
-					GUI.color = p2.Dead ? new Color(0.55f, 0.55f, 0.6f, 0.75f) : Color.Lerp(Color.white, p2.Fighter.Colour, 0.25f);
-					GUI.DrawTexture(new Rect(emblemX, emblemY, emblemW, emblemH), soulOrbRingTex);
-				}
-				if (soulOrbFillTex != null && fillRatio > 0.01f)
-				{
-					float fillH = emblemH * fillRatio;
-					float fillY = emblemY + (emblemH - fillH);
-					GUI.color = canFocus
-						? new Color(1f, 0.99f, 0.96f, 0.95f)
-						: Color.Lerp(new Color(0.75f, 0.80f, 0.88f, 0.85f), p2.Fighter.Colour, 0.25f);
-					GUI.DrawTextureWithTexCoords(
-						new Rect(emblemX, fillY, emblemW, fillH),
-						soulOrbFillTex,
-						new Rect(0f, 0f, 1f, fillRatio));
-				}
+				indexed.Add((idx, child));
 			}
-
-			// 2. Native Health Masks right-to-left beside the emblem (exact DualHudRenderer proportions)
-			Texture2D fullMask = nativeFullMask ?? fallbackFullMask!;
-			Texture2D emptyMask = nativeEmptyMask ?? fallbackEmptyMask!;
-			int visibleRegular = Mathf.Min(p2.MaxMasks, 12);
-			float maskW = 36f * scale;
-			float maskH = 44f * scale;
-			float maskStep = 33f * scale;
-			float maskStartRight = emblemX - 8f * scale;
-			float maskY = topEdge + 6f * scale;
-
-			for (int i = 0; i < visibleRegular; i++)
+			else if (child.name.IndexOf("Blue", StringComparison.OrdinalIgnoreCase) >= 0
+				|| child.name.IndexOf("Lifeblood", StringComparison.OrdinalIgnoreCase) >= 0
+				|| child.name.IndexOf("Hive", StringComparison.OrdinalIgnoreCase) >= 0)
 			{
-				float mx = maskStartRight - (i + 1) * maskStep;
-				bool isFull = i < p2.Masks;
-				Texture2D tex = isFull ? fullMask : emptyMask;
-
-				GUI.color = new Color(0f, 0f, 0f, 0.42f);
-				GUI.DrawTexture(new Rect(mx + 1.5f * scale, maskY + 2.5f * scale, maskW, maskH), tex, ScaleMode.ScaleToFit);
-
-				Color tint = Color.white;
-				if (p2.Dead) tint = new Color(0.55f, 0.55f, 0.60f, 0.65f);
-				else if (hurtFlash && isFull) tint = new Color(1f, 0.62f, 0.62f, 1f);
-				else if (healFlash && isFull) tint = new Color(1f, 0.98f, 0.80f, 1f);
-
-				GUI.color = tint;
-				GUI.DrawTexture(new Rect(mx, maskY, maskW, maskH), tex, ScaleMode.ScaleToFit);
+				child.gameObject.SetActive(false);
 			}
+		}
+		indexed.Sort((a, b) => a.idx.CompareTo(b.idx));
 
-			// 3. Resource bar beneath masks (Silk Spool for Silk fighters; Soul Pips for Soul fighters)
-			if (usesSilk)
+		// If P2 MaxMasks exceeds native slot count, clone extra slots with same spacing
+		if (indexed.Count >= 2 && p2.MaxMasks > indexed.Count)
+		{
+			Vector3 step = indexed[indexed.Count - 1].tr.localPosition - indexed[indexed.Count - 2].tr.localPosition;
+			Transform template = indexed[indexed.Count - 1].tr;
+			while (indexed.Count < p2.MaxMasks)
 			{
-				int segments = Mathf.Clamp(p2.MaxSilk, 1, 18);
-				int bindCost = 9;
-				float spoolW = Mathf.Clamp(Mathf.Max(visibleRegular, 6) * maskStep, 180f * scale, 340f * scale);
-				float spoolH = 11f * scale;
-				float spoolX = maskStartRight - spoolW;
-				float spoolY = maskY + maskH + 8f * scale;
+				int nextIdx = indexed.Count + 1;
+				GameObject extra = UnityEngine.Object.Instantiate(template.gameObject, clone.transform);
+				extra.name = $"Health {nextIdx}";
+				extra.transform.localPosition = indexed[indexed.Count - 1].tr.localPosition + step;
+				indexed.Add((nextIdx, extra.transform));
+			}
+		}
 
-				GUI.color = new Color(0.05f, 0.05f, 0.07f, 0.72f);
-				GUI.DrawTexture(new Rect(spoolX - 2f * scale, spoolY - 2f * scale, spoolW + 4f * scale, spoolH + 4f * scale), whiteTex);
+		clone.transform.SetParent(transform, worldPositionStays: false);
+		clone.transform.localPosition = healthOrig.localPosition;
+		clone.transform.localRotation = healthOrig.localRotation;
+		clone.transform.localScale = healthOrig.localScale;
+		clone.SetActive(true);
 
-				GUI.color = new Color(0.55f, 0.53f, 0.50f, 0.55f);
-				GUI.DrawTexture(new Rect(spoolX - 1f * scale, spoolY - 1f * scale, spoolW + 2f * scale, 1f * scale), whiteTex);
-				GUI.DrawTexture(new Rect(spoolX - 1f * scale, spoolY + spoolH, spoolW + 2f * scale, 1f * scale), whiteTex);
+		for (int i = 0; i < indexed.Count; i++)
+		{
+			Transform slotTr = indexed[i].tr;
+			tk2dSpriteAnimator? anim = slotTr.GetComponent<tk2dSpriteAnimator>() ?? slotTr.GetComponentInChildren<tk2dSpriteAnimator>(true);
+			Renderer? rend = anim ? anim.GetComponent<Renderer>() : slotTr.GetComponentInChildren<Renderer>(true);
+			var slot = new MaskSlot
+			{
+				Root = slotTr.gameObject,
+				Anim = anim,
+				Rend = rend,
+				Particles = slotTr.GetComponentsInChildren<ParticleSystem>(true),
+				ClipIdle = PickClip(anim, "Idle", "Health Idle", "Full", "idle"),
+				ClipEmpty = PickClip(anim, "Empty", "empty", "Health Empty", "Broken"),
+				ClipBreak = PickClip(anim, "Break", "Health Break", "Hurt", "Lose"),
+				ClipRefill = PickClip(anim, "Refill", "Health Refill", "Appear", "Heal", "Full"),
+			};
+			if (i == 0 && anim != null && anim.Library != null && anim.Library.clips != null)
+			{
+				string clipNames = string.Join(",", anim.Library.clips.Where(c => c != null).Select(c => c.name).Take(12));
+				Game.Log.LogInfo($"[LocalPvP] Native mask clips: [{clipNames}] -> idle='{slot.ClipIdle}' empty='{slot.ClipEmpty}' break='{slot.ClipBreak}' refill='{slot.ClipRefill}'");
+			}
+			masks.Add(slot);
+		}
+	}
 
-				bool canBind = p2.Silk >= bindCost;
-				Color silkColor = canBind ? new Color(1.0f, 0.99f, 0.93f, 1.0f) : new Color(0.84f, 0.84f, 0.82f, 0.92f);
-				float gap = 2f * scale;
-				float segW = (spoolW - gap * (segments - 1)) / segments;
+	private static T? ReadField<T>(object obj, string fieldName)
+	{
+		FieldInfo? fi = obj.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		if (fi == null) return default;
+		object? val = fi.GetValue(obj);
+		return val is T t ? t : default;
+	}
 
-				for (int s = 0; s < segments; s++)
+	private void CloneNativeSilkHud(Transform hudCanvas, PvpFighter p2)
+	{
+		Transform? threadOrig = hudCanvas.Find("Thread");
+		if (threadOrig == null)
+		{
+			BindOrbHudFrame liveFrame = hudCanvas.GetComponentInChildren<BindOrbHudFrame>(true);
+			if ((bool)liveFrame)
+			{
+				Transform t = liveFrame.transform;
+				while (t.parent != null && t.parent != hudCanvas) t = t.parent;
+				threadOrig = t;
+			}
+		}
+		if (threadOrig == null)
+		{
+			Game.Log.LogWarning("[LocalPvP] Could not locate native Thread/BindOrb HUD under hudCanvasSlideOut.");
+			return;
+		}
+
+		// Record live BindOrb frame clip before cloning
+		string liveFrameClip = "";
+		BindOrbHudFrame liveOrb = threadOrig.GetComponentInChildren<BindOrbHudFrame>(true);
+		if ((bool)liveOrb)
+		{
+			tk2dSpriteAnimator frameAnim = liveOrb.GetComponent<tk2dSpriteAnimator>() ?? liveOrb.GetComponentInChildren<tk2dSpriteAnimator>(true);
+			if ((bool)frameAnim && frameAnim.CurrentClip != null)
+			{
+				liveFrameClip = frameAnim.CurrentClip.name;
+			}
+		}
+
+		GameObject clone = UnityEngine.Object.Instantiate(threadOrig.gameObject, GetStaging());
+		clone.name = "P2 Thread";
+
+		// Extract SilkSpool layout fields BEFORE stripping SilkSpool component
+		SilkSpool? spoolComp = clone.GetComponentInChildren<SilkSpool>(true);
+		float firstX = 0f;
+		float distX = 0.25f;
+		Transform? chunkParent = null;
+		SilkChunk? chunkPrefab = null;
+		Transform? capR = null;
+		Transform? bindNotch = null;
+		GameObject? activeParent = null;
+		GameObject? brokenParent = null;
+		GameObject? cursedParent = null;
+
+		if (spoolComp != null)
+		{
+			firstX = spoolComp.firstChunk_x;
+			distX = spoolComp.chunkDistance_x;
+			chunkParent = ReadField<Transform>(spoolComp, "chunkParent");
+			chunkPrefab = ReadField<SilkChunk>(spoolComp, "silkChunkPrefab");
+			capR = ReadField<Transform>(spoolComp, "capR");
+			bindNotch = ReadField<Transform>(spoolComp, "bindNotch");
+			activeParent = ReadField<GameObject>(spoolComp, "activeParent");
+			brokenParent = ReadField<GameObject>(spoolComp, "brokenParent");
+			cursedParent = ReadField<GameObject>(spoolComp, "cursedParent");
+		}
+
+		BindOrbHudFrame? clonedOrb = clone.GetComponentInChildren<BindOrbHudFrame>(true);
+		tk2dSpriteAnimator? clonedFrameAnim = clonedOrb
+			? (clonedOrb.GetComponent<tk2dSpriteAnimator>() ?? clonedOrb.GetComponentInChildren<tk2dSpriteAnimator>(true))
+			: null;
+
+		StripP1Behaviours(clone);
+
+		if (activeParent != null) activeParent.SetActive(true);
+		if (brokenParent != null) brokenParent.SetActive(false);
+		if (cursedParent != null) cursedParent.SetActive(false);
+
+		// Rebuild native SilkChunks under chunkParent for P2's MaxSilk
+		if (chunkParent != null)
+		{
+			// Remove any cloned P1 chunks first
+			var existing = new List<GameObject>();
+			foreach (Transform c in chunkParent) existing.Add(c.gameObject);
+			GameObject? templateChunk = chunkPrefab != null ? chunkPrefab.gameObject : (existing.Count > 0 ? existing[0] : null);
+
+			if (templateChunk != null)
+			{
+				GameObject cleanTemplate = UnityEngine.Object.Instantiate(templateChunk, GetStaging());
+				StripP1Behaviours(cleanTemplate);
+
+				foreach (GameObject old in existing)
 				{
-					float sx = maskStartRight - (s + 1) * segW - s * gap;
-					bool filled = s < p2.Silk;
-					GUI.color = filled ? silkColor : new Color(0.22f, 0.21f, 0.24f, 0.55f);
-					GUI.DrawTexture(new Rect(sx, spoolY, segW, spoolH), whiteTex);
+					UnityEngine.Object.DestroyImmediate(old);
+				}
 
-					if (s == bindCost - 1 && bindCost < segments)
+				int total = Mathf.Max(9, p2.MaxSilk);
+				for (int i = 0; i < total; i++)
+				{
+					GameObject ch = UnityEngine.Object.Instantiate(cleanTemplate, chunkParent);
+					ch.name = $"P2 SilkChunk {i + 1}";
+					ch.transform.localPosition = new Vector3(firstX + i * distX, 0f, 0f);
+					ch.transform.localRotation = Quaternion.identity;
+					ch.SetActive(true);
+
+					tk2dSpriteAnimator? anim = ch.GetComponent<tk2dSpriteAnimator>() ?? ch.GetComponentInChildren<tk2dSpriteAnimator>(true);
+					Renderer? rend = anim ? anim.GetComponent<Renderer>() : ch.GetComponentInChildren<Renderer>(true);
+					var slot = new SilkChunkSlot
 					{
-						GUI.color = canBind ? new Color(1f, 0.92f, 0.55f, 0.95f) : new Color(0.75f, 0.72f, 0.68f, 0.75f);
-						GUI.DrawTexture(new Rect(sx - 1f * scale, spoolY - 3f * scale, 2f * scale, spoolH + 6f * scale), whiteTex);
+						Root = ch,
+						Anim = anim,
+						Rend = rend,
+						ClipIdle = PickClip(anim, "Idle", "Silk Idle", "idle"),
+						ClipGlow = PickClip(anim, "Glow", "Idle Glow", "Full", "Silk Glow"),
+						ClipUp = PickClip(anim, "Up", "Silk Up", "Appear"),
+						ClipDown = PickClip(anim, "Down", "Silk Down", "Disappear"),
+					};
+					if (i == 0 && anim != null && anim.Library != null && anim.Library.clips != null)
+					{
+						string cNames = string.Join(",", anim.Library.clips.Where(c => c != null).Select(c => c.name).Take(12));
+						Game.Log.LogInfo($"[LocalPvP] Native silk chunk clips: [{cNames}] -> idle='{slot.ClipIdle}' glow='{slot.ClipGlow}' up='{slot.ClipUp}' down='{slot.ClipDown}'");
 					}
+					silkChunks.Add(slot);
 				}
-			}
-			else
-			{
-				// Soul fighters: 3 Soul focus vessels/pips right-to-left beneath the masks (3 soul = 1 focus)
-				int pips = 6;
-				float pipW = 28f * scale;
-				float pipH = 9f * scale;
-				float pipGap = 6f * scale;
-				float pipY = maskY + maskH + 10f * scale;
-				int filledPips = Mathf.Clamp(p2.Silk / 3, 0, pips);
-				Color soulCol = Color.Lerp(new Color(0.95f, 0.97f, 1f, 0.96f), p2.Fighter.Colour, 0.2f);
-				for (int i = 0; i < pips; i++)
+				UnityEngine.Object.DestroyImmediate(cleanTemplate);
+
+				if (capR != null)
 				{
-					float px = maskStartRight - (i + 1) * pipW - i * pipGap;
-					GUI.color = new Color(0.05f, 0.05f, 0.07f, 0.7f);
-					GUI.DrawTexture(new Rect(px - 1.5f * scale, pipY - 1.5f * scale, pipW + 3f * scale, pipH + 3f * scale), whiteTex);
-					GUI.color = (i < filledPips) ? soulCol : new Color(0.24f, 0.25f, 0.30f, 0.55f);
-					GUI.DrawTexture(new Rect(px, pipY, pipW, pipH), whiteTex);
+					Vector3 p = capR.localPosition;
+					capR.localPosition = new Vector3(firstX + total * distX, p.y, p.z);
+				}
+				if (bindNotch != null)
+				{
+					Vector3 p = bindNotch.localPosition;
+					bindNotch.localPosition = new Vector3(firstX + 9 * distX, p.y, p.z);
 				}
 			}
 		}
-		finally
+
+		// Compensate if VS Mode Orb.cs shifted P1's Thread +200 Y because P1 is a Soul fighter
+		Vector3 threadPos = threadOrig.localPosition;
+		if (threadPos.y > 50f)
 		{
-			GUI.color = savedColor;
+			threadPos.y -= 200f;
+		}
+
+		clone.transform.SetParent(transform, worldPositionStays: false);
+		clone.transform.localPosition = threadPos;
+		clone.transform.localRotation = threadOrig.localRotation;
+		clone.transform.localScale = threadOrig.localScale;
+		clone.SetActive(true);
+
+		if (clonedFrameAnim != null)
+		{
+			Renderer? r = clonedFrameAnim.GetComponent<Renderer>();
+			if (r != null) r.enabled = true;
+			string clipToPlay = !string.IsNullOrEmpty(liveFrameClip)
+				? liveFrameClip
+				: PickClip(clonedFrameAnim, "Default Idle", "Hunter Idle", "Idle");
+			if (!string.IsNullOrEmpty(clipToPlay))
+			{
+				clonedFrameAnim.Play(clipToPlay);
+			}
+		}
+	}
+
+	private bool CloneNativeSoulOrb(PvpFighter p2)
+	{
+		GameObject? screen = KnightMod.Screen;
+		Transform? soulOrbOrig = screen != null ? screen.transform.Find("Soul Orb") : null;
+		if (soulOrbOrig == null)
+		{
+			return false;
+		}
+
+		GameObject clone = UnityEngine.Object.Instantiate(soulOrbOrig.gameObject, GetStaging());
+		clone.name = "P2 Soul Orb";
+		StripP1Behaviours(clone);
+
+		string[] remove = new string[] { "Soul Orb Break Effect", "Limiter Burst", "Binding Cap", "Binding Cap Full", "Vessels/Vessel 4" };
+		foreach (string path in remove)
+		{
+			Transform? t = clone.transform.Find(path);
+			if (t != null)
+			{
+				UnityEngine.Object.DestroyImmediate(t.gameObject);
+			}
+		}
+
+		clone.transform.SetParent(transform, worldPositionStays: false);
+		orbRoot = clone.transform;
+		orbHome = orbRoot.localPosition;
+
+		orbLiquid = orbRoot.Find("SoulOrb_fill/Liquid");
+		if ((bool)orbLiquid)
+		{
+			orbWater = orbLiquid.GetComponent<tk2dBaseSprite>();
+			orbWaterDrawn = orbLiquid.GetComponent<Renderer>();
+		}
+		orbEyes = orbRoot.Find("Eyes")?.GetComponent<tk2dBaseSprite>();
+		orbFull = orbRoot.Find("Orb Full")?.gameObject;
+		orbBurst = orbRoot.Find("Burst Anim")?.gameObject;
+		orbFlash = orbRoot.Find("White Flash")?.GetComponent<Renderer>();
+		orbGlitter = orbRoot.Find("Can Heal Particles")?.GetComponent<ParticleSystem>();
+
+		if ((bool)orbFull)
+		{
+			SpriteRenderer? pulse = orbFull.transform.Find("Pulse Sprite")?.GetComponent<SpriteRenderer>();
+			SpriteRenderer? fullSr = orbFull.GetComponent<SpriteRenderer>();
+			if (pulse != null && fullSr != null)
+			{
+				pulse.sprite = fullSr.sprite;
+			}
+			orbFull.SetActive(false);
+		}
+		if ((bool)orbBurst) orbBurst.SetActive(false);
+		if ((bool)orbFlash) orbFlash.enabled = false;
+
+		orbVessels = new[] { 1, 2, 3 }
+			.Select(i => orbRoot.Find("Vessels/Vessel " + i))
+			.Where(t => t != null)
+			.Cast<Transform>()
+			.ToArray();
+
+		foreach (ParticleSystem ps in clone.GetComponentsInChildren<ParticleSystem>(true))
+		{
+			var em = ps.emission;
+			if (ps != orbGlitter) em.enabled = false;
+			ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+		}
+
+		clone.SetActive(true);
+		tk2dSpriteAnimator? frameAnim = orbRoot.Find("HUD_frame")?.GetComponent<tk2dSpriteAnimator>();
+		if (frameAnim != null)
+		{
+			Renderer? r = frameAnim.GetComponent<Renderer>();
+			if (r != null) r.enabled = true;
+			frameAnim.Play("HUD Frame Idle");
+		}
+		return true;
+	}
+
+	private void LateUpdate()
+	{
+		if (target == null || !PvpManager.Enabled || !PvpManager.InMatch)
+		{
+			DestroyHud();
+			return;
+		}
+		UpdateMasks(target);
+		if (usesSilk || orbRoot == null)
+		{
+			UpdateSilkSpool(target);
+		}
+		else
+		{
+			UpdateSoulOrb(target);
+		}
+	}
+
+	private void UpdateMasks(PvpFighter p2)
+	{
+		int cur = Mathf.Clamp(p2.Masks, 0, masks.Count);
+		int max = Mathf.Clamp(p2.MaxMasks, 1, masks.Count);
+
+		for (int i = 0; i < masks.Count; i++)
+		{
+			bool visible = i < max;
+			if (masks[i].Root.activeSelf != visible)
+			{
+				masks[i].Root.SetActive(visible);
+			}
+		}
+
+		if (cur == lastMasks) return;
+
+		bool first = lastMasks < 0;
+		for (int i = 0; i < max; i++)
+		{
+			MaskSlot slot = masks[i];
+			bool isFull = i < cur;
+			if (first)
+			{
+				PlayMaskClip(slot, isFull ? slot.ClipIdle : slot.ClipEmpty, isFull);
+			}
+			else if (cur < lastMasks && i >= cur && i < lastMasks)
+			{
+				// Newly lost mask -> play real native break animation -> transition to empty
+				PlayMaskTransition(slot, slot.ClipBreak, slot.ClipEmpty, false);
+				foreach (ParticleSystem ps in slot.Particles)
+				{
+					if ((bool)ps) ps.Play();
+				}
+			}
+			else if (cur > lastMasks && i >= lastMasks && i < cur)
+			{
+				// Newly healed mask -> play real native refill animation -> transition to idle
+				PlayMaskTransition(slot, slot.ClipRefill, slot.ClipIdle, true);
+			}
+		}
+		lastMasks = cur;
+	}
+
+	private static void PlayMaskClip(MaskSlot slot, string clip, bool filledFallback)
+	{
+		if (slot.Rend != null) slot.Rend.enabled = true;
+		if (slot.Anim != null && !string.IsNullOrEmpty(clip))
+		{
+			slot.Anim.AnimationCompleted = null;
+			slot.Anim.Play(clip);
+		}
+		else if (slot.Rend != null)
+		{
+			slot.Rend.enabled = filledFallback;
+		}
+	}
+
+	private static void PlayMaskTransition(MaskSlot slot, string animClip, string endClip, bool endFilled)
+	{
+		if (slot.Rend != null) slot.Rend.enabled = true;
+		if (slot.Anim != null && !string.IsNullOrEmpty(animClip) && animClip != endClip)
+		{
+			slot.Anim.AnimationCompleted = (a, c) =>
+			{
+				a.AnimationCompleted = null;
+				PlayMaskClip(slot, endClip, endFilled);
+			};
+			slot.Anim.PlayFromFrame(animClip, 0);
+		}
+		else
+		{
+			PlayMaskClip(slot, endClip, endFilled);
+		}
+	}
+
+	private void UpdateSilkSpool(PvpFighter p2)
+	{
+		if (silkChunks.Count == 0) return;
+		int cur = Mathf.Clamp(p2.Silk, 0, silkChunks.Count);
+		bool glowing = cur >= 9;
+		if (cur == lastSilk && glowing == lastSilkGlowing) return;
+
+		bool first = lastSilk < 0;
+		for (int i = 0; i < silkChunks.Count; i++)
+		{
+			SilkChunkSlot slot = silkChunks[i];
+			bool filled = i < cur;
+			string steadyClip = glowing && !string.IsNullOrEmpty(slot.ClipGlow) ? slot.ClipGlow : slot.ClipIdle;
+
+			if (first)
+			{
+				if (slot.Rend != null) slot.Rend.enabled = filled;
+				if (filled && slot.Anim != null && !string.IsNullOrEmpty(steadyClip))
+				{
+					slot.Anim.Play(steadyClip);
+				}
+			}
+			else if (filled && i >= lastSilk)
+			{
+				if (slot.Rend != null) slot.Rend.enabled = true;
+				if (slot.Anim != null && !string.IsNullOrEmpty(slot.ClipUp))
+				{
+					string next = steadyClip;
+					slot.Anim.AnimationCompleted = (a, c) =>
+					{
+						a.AnimationCompleted = null;
+						if (!string.IsNullOrEmpty(next)) a.Play(next);
+					};
+					slot.Anim.PlayFromFrame(slot.ClipUp, 0);
+				}
+				else if (slot.Anim != null && !string.IsNullOrEmpty(steadyClip))
+				{
+					slot.Anim.Play(steadyClip);
+				}
+			}
+			else if (!filled && i < lastSilk)
+			{
+				if (slot.Anim != null && !string.IsNullOrEmpty(slot.ClipDown))
+				{
+					slot.Anim.AnimationCompleted = (a, c) =>
+					{
+						a.AnimationCompleted = null;
+						if (slot.Rend != null) slot.Rend.enabled = false;
+					};
+					slot.Anim.PlayFromFrame(slot.ClipDown, 0);
+				}
+				else if (slot.Rend != null)
+				{
+					slot.Rend.enabled = false;
+				}
+			}
+			else if (filled && glowing != lastSilkGlowing)
+			{
+				if (slot.Anim != null && !string.IsNullOrEmpty(steadyClip))
+				{
+					slot.Anim.Play(steadyClip);
+				}
+			}
+		}
+		lastSilk = cur;
+		lastSilkGlowing = glowing;
+	}
+
+	private void UpdateSoulOrb(PvpFighter p2)
+	{
+		float dt = Time.unscaledDeltaTime;
+		int silk = p2.Silk;
+		int maxSilk = p2.MaxSilk;
+
+		float targetLevel = Mathf.Clamp(Mathf.Min(silk, 9), 0f, 9f);
+		orbLevel = (orbLevel < 0f)
+			? targetLevel
+			: Mathf.MoveTowards(orbLevel, targetLevel, dt * Mathf.Max(5f, Mathf.Abs(targetLevel - orbLevel) * 9f));
+
+		if ((bool)orbLiquid)
+		{
+			Vector3 lp = orbLiquid.localPosition;
+			orbLiquid.localPosition = new Vector3(lp.x, -0.59f + orbLevel * 0.18810001f, lp.z);
+		}
+		if ((bool)orbWaterDrawn)
+		{
+			orbWaterDrawn.enabled = orbLevel > 0.05f;
+		}
+		bool canCast = silk >= 4;
+		if ((bool)orbWater)
+		{
+			orbWater.color = Color.Lerp(orbWater.color, canCast ? Color.white : new Color(0.62f, 0.62f, 0.68f), dt * 8f);
+		}
+		if ((bool)orbEyes)
+		{
+			Color c = orbEyes.color;
+			c.a = Mathf.MoveTowards(c.a, (silk >= 6) ? 1f : 0f, dt * 4f);
+			orbEyes.color = c;
+		}
+		if ((bool)orbFull)
+		{
+			bool isFull = orbLevel >= 8.95f;
+			if (orbFull.activeSelf != isFull) orbFull.SetActive(isFull);
+		}
+		if (orbHad >= 0 && silk > orbHad)
+		{
+			orbLight = 1f;
+			if (orbHad < 4 && canCast)
+			{
+				if ((bool)orbGlitter) orbGlitter.Play();
+				if ((bool)orbBurst)
+				{
+					orbBurst.SetActive(true);
+					orbBurst.GetComponent<tk2dSpriteAnimator>()?.PlayFromFrame(0);
+				}
+			}
+		}
+		orbHad = silk;
+
+		if ((bool)orbBurst && orbBurst.activeSelf)
+		{
+			tk2dSpriteAnimator? anim = orbBurst.GetComponent<tk2dSpriteAnimator>();
+			if (anim != null && !anim.Playing) orbBurst.SetActive(false);
+		}
+		orbLight = Mathf.MoveTowards(orbLight, 0f, dt * 4f);
+		if (orbFlash is SpriteRenderer sr)
+		{
+			sr.enabled = orbLight > 0f;
+			sr.color = new Color(1f, 1f, 1f, orbLight * 0.55f);
+		}
+
+		for (int i = 0; i < orbVessels.Length; i++)
+		{
+			Transform v = orbVessels[i];
+			bool hasVessel = maxSilk > 9 + i * 3;
+			int fill = hasVessel ? Mathf.Clamp(silk - 9 - i * 3, 0, 3) : -1;
+			float targetScale = (fill == 3) ? 1f : 0.8f;
+			v.localScale = Vector3.MoveTowards(v.localScale, new Vector3(targetScale, targetScale, 1f), dt * 2f);
+			if (orbParts[i] != fill)
+			{
+				bool gained = fill > orbParts[i];
+				orbParts[i] = fill;
+				Renderer? vr = v.GetComponent<Renderer>();
+				if (vr != null) vr.enabled = hasVessel;
+				if (hasVessel)
+				{
+					v.GetComponent<tk2dSpriteAnimator>()?.Play(fill switch
+					{
+						0 => gained ? "V_Empty" : "V_DownToEmpty",
+						1 => gained ? "V_UpToQuarter" : "V_DownToQuarter",
+						2 => gained ? "V_UpTo3Quarter" : "V_DownTo3Quarter",
+						_ => gained ? "V_UpToFull" : "V_Full",
+					});
+				}
+			}
 		}
 	}
 }

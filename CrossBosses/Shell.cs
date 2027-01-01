@@ -24,6 +24,9 @@ internal abstract class Shell : MonoBehaviour
 
 	internal PvpFighter? PvpOwner;
 
+	internal bool PvpSound(string name) => Sound(name);
+	internal void PvpCry() => Cry();
+
 	internal void PvpReveal()
 	{
 		hidden = false;
@@ -911,7 +914,7 @@ internal abstract class Shell : MonoBehaviour
 		}
 		if (!Moving)
 		{
-			Take((!Alone && Glide != "" && Hero.cState.umbrellaFloating) ? Glide : Pose(Alone ? "" : (herLook.CurrentClip?.name ?? ""), S, Body.linearVelocity));
+			Take((!Alone && Glide != "" && Hero.cState.umbrellaFloating) ? Glide : Pose(Alone ? (PvpOwner != null ? PvpOwner.PvpClipHint : "") : (herLook.CurrentClip?.name ?? ""), S, Body.linearVelocity));
 		}
 		Stride(Mathf.Abs(Body.linearVelocity.x));
 		if (!Alone && !hidden)

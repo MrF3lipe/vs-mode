@@ -179,6 +179,7 @@ internal static class PvpManager
 	public static void Update()
 	{
 		PvpBindings.ApplyP1IfNeeded();
+		PvpHud.EnsureCreated();
 		if (!InMatch)
 		{
 			return;
