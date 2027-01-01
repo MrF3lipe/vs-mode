@@ -732,11 +732,11 @@ internal static class Fighters
 		return 3.3f;
 	}
 
-	public static void Draw(Rect box, Fighter who, Color tint, float since = 99f)
+	public static void Draw(Rect box, Fighter who, Color tint, float since = 99f, bool facingLeft = false)
 	{
 		float num = Tall(who);
 		float unit = box.height * 0.16228572f * ((who == Knight) ? 1.15f : (who.Wear?.Size ?? 1f));
-		bool faceRight = !(who.Wear?.DrawnRight ?? false);
+		bool faceRight = facingLeft ? (who.Wear?.DrawnRight ?? false) : !(who.Wear?.DrawnRight ?? false);
 		bool flag = Paint.Knows(who.Key);
 		if (flag)
 		{
@@ -776,11 +776,11 @@ internal static class Fighters
 			Texture2D texture2D = Face(who);
 			if ((object)texture2D != null)
 			{
-				Paint.Stand(texture2D, box.center.x, box.yMax, box.width, box.height * 1.02f, tint, (Made(who) && num > 0f) ? (box.height * 0.16228572f * num / (float)texture2D.height) : (1.42f * box.height / 560f * (who.Wear?.Size ?? 1f)), mirror: true);
+				Paint.Stand(texture2D, box.center.x, box.yMax, box.width, box.height * 1.02f, tint, (Made(who) && num > 0f) ? (box.height * 0.16228572f * num / (float)texture2D.height) : (1.42f * box.height / 560f * (who.Wear?.Size ?? 1f)), mirror: !facingLeft);
 			}
 			else if (who.Picture != "")
 			{
-				Paint.Stand(Paint.Portrait(who.Picture), box.center.x, box.yMax, box.width, box.height, tint, 1.42f, mirror: true);
+				Paint.Stand(Paint.Portrait(who.Picture), box.center.x, box.yMax, box.width, box.height, tint, 1.42f, mirror: !facingLeft);
 			}
 		}
 	}

@@ -565,7 +565,6 @@ public class Game : LiveMod
 		Note.Draw();
 		Loading.Draw();
 		remote.Draw();
-		PvpManager.Draw();
 	}
 
 	internal void OpenMenu()
@@ -893,7 +892,10 @@ public class Game : LiveMod
 			Refuse(lost);
 			yield break;
 		}
-		yield return LoadAllies();
+		if (!PvpManager.Enabled)
+		{
+			yield return LoadAllies();
+		}
 		yield return PrepareRoom(plan.Host);
 		Guest.Who[] guests = plan.Guests;
 		foreach (Guest.Who who in guests)

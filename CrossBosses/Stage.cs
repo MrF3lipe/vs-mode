@@ -276,7 +276,11 @@ internal class Stage
 		{
 			return;
 		}
-		if (game.Fighting && fighting != "" && fighting != "GG_Mighty_Zote" && !Card && game.ShowsHealth && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
+		if (PvpManager.Enabled && PvpManager.InMatch && PvpManager.P2 != null && !Card && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
+		{
+			PvpHealth();
+		}
+		else if (game.Fighting && fighting != "" && fighting != "GG_Mighty_Zote" && !Card && game.ShowsHealth && (!GameManager.SilentInstance || !GameManager.instance.isPaused))
 		{
 			Health();
 		}
@@ -291,9 +295,46 @@ internal class Stage
 				Word("Fight", "", 400f, Clock);
 			});
 		}
+		float cx = Paint.W / 2f;
+		if (PvpManager.Enabled && PvpManager.InMatch && PvpManager.MatchEnded && PvpManager.P1Won)
+		{
+			float pt = Time.unscaledTime - PvpManager.EndedAt;
+			Paint.Fill(new Rect(0f, 0f, Paint.W, 1080f), new Color(0f, 0f, 0f, 0.45f * Part(pt, 0f, 0.45f)));
+			Paint.Through(Part(pt, 0f, 0.35f), 0f, () =>
+			{
+				Word(PvpManager.WinnerTitle, PvpManager.WinnerSub, 440f, pt);
+				choice = Mathf.MoveTowards(choice, (PvpManager.VictoryAsks && pt > 0.7f) ? 1 : 0, Time.unscaledDeltaTime * 4f);
+				if (!(choice <= 0f))
+				{
+					if (picked != PvpManager.VictoryPick)
+					{
+						picked = PvpManager.VictoryPick;
+						lit = Time.unscaledTime;
+					}
+					Paint.Through(choice, 0f, () =>
+					{
+						string[] array = new string[2] { "Revancha", "Cambiar duelo" };
+						for (int i = 0; i < 2; i++)
+						{
+							float num2 = cx + (float)((i == 0) ? (-230) : 230);
+							float num3 = Paint.Wide(array[i], 34f, big: true) / 2f + 44f;
+							float since = Time.unscaledTime - lit;
+							bool flag = i == PvpManager.VictoryPick;
+							Paint.Write(new Rect(num2 - 300f, 690f, 600f, 60f), array[i], 34f, TextAnchor.MiddleCenter, flag ? 1f : 0.6f, big: true);
+							if (flag)
+							{
+								Paint.Grow("main_menu_cursor_small", since, num2 - num3, 720f, 0.8f, Color.white, mirror: false, upside: false, 40f);
+								Paint.Grow("main_menu_cursor_small", since, num2 + num3, 720f, 0.8f, Color.white, mirror: true, upside: false, 40f);
+							}
+						}
+						Paint.Write(new Rect(cx - 100f, 770f, 200f, 36f), $"{Mathf.CeilToInt(Mathf.Max(0f, PvpManager.VictoryLeft))}", 26f, TextAnchor.MiddleCenter, 0.55f);
+					});
+				}
+			});
+			return;
+		}
 		float t = Time.unscaledTime - endedAt;
 		float num = ((ended == Verdict.Lost) ? (lost + 0.5f - Time.unscaledTime) : (2.9f - t));
-		float cx = Paint.W / 2f;
 		if (ended == Verdict.None || num <= 0f)
 		{
 			choice = (lit = 0f);
@@ -301,7 +342,9 @@ internal class Stage
 		}
 		Paint.Through(Part(t, 0f, 0.35f) * Mathf.Clamp01(num / 0.5f), 0f, () =>
 		{
-			Word((ended == Verdict.Won) ? "Victory" : "Defeat", line, 440f, t);
+			string titleWord = (PvpManager.Enabled && ended == Verdict.Lost && PvpManager.WinnerTitle != "") ? PvpManager.WinnerTitle : ((ended == Verdict.Won) ? "Victory" : "Defeat");
+			string subLine = (PvpManager.Enabled && ended == Verdict.Lost && PvpManager.WinnerSub != "") ? PvpManager.WinnerSub : line;
+			Word(titleWord, subLine, 440f, t);
 			choice = Mathf.MoveTowards(choice, (Defeat.Asks && t > 0.7f) ? 1 : 0, Time.unscaledDeltaTime * 4f);
 			if (!(choice <= 0f))
 			{
@@ -372,16 +415,57 @@ internal class Stage
 		Paint.Through(visible, 0f, () =>
 		{
 			Hall.Back(who.Colour, 1f, 1f, place, place ? Part(now, placeAt, 0.4f) : 0f);
-			Hall.Foes(match.First, match.Second, 1f, 1f, 1f, old, old, 99f, 99f);
-			Hall.Hero(who, 1f, 1f, old, 99f);
-			Hall.Names();
-			Hall.Team(game.Allies);
+			if (PvpManager.Enabled)
+			{
+				Hall.Hero2(PvpManager.P2FighterChoice, 1f, 1f, old, 99f);
+				Hall.Hero(who, 1f, 1f, old, 99f);
+				Hall.Names();
+			}
+			else
+			{
+				Hall.Foes(match.First, match.Second, 1f, 1f, 1f, old, old, 99f, 99f);
+				Hall.Hero(who, 1f, 1f, old, 99f);
+				Hall.Names();
+				Hall.Team(game.Allies);
+			}
 			Hall.Sign(1f, old);
 			Hall.Place(match);
 			Paint.Write(new Rect(Paint.W / 2f - 480f, 640f, 960f, 36f), rules, 27f, TextAnchor.MiddleCenter, 0.88f);
 			Hall.Frame(old);
 			Loading.Sign(Part(t, 0.7f, 0.5f));
 		});
+	}
+
+
+	private void PvpHealth()
+	{
+		PvpFighter? p2 = PvpManager.P2;
+		if (p2 == null)
+		{
+			return;
+		}
+		float num = Paint.W - 64f;
+		float num2 = 40f;
+		float level = (p2.MaxMasks > 0) ? Mathf.Clamp01((float)p2.Masks / p2.MaxMasks) : 0f;
+		float trail = Mathf.Clamp01(PvpManager.P2HealthTrail);
+		Paint.PieceIn("light_effect_v02", new Rect(num - 560f - 190f, num2 - 130f, 980f, 330f), new Color(0f, 0f, 0f, 0.5f));
+		float num3 = ((level > 0f || trail > 0.01f) ? 1f : 0.4f);
+		float num4 = num2 + 54f;
+		float num5 = 8f;
+		string s = $"P2 · {p2.Fighter.Name}";
+		Paint.Text(new Rect(num - 560f, num2, 560f, 46f), s, Paint.Fit(s, 33f, 560f), TextAnchor.LowerRight, new Color(1f, 1f, 1f, num3), big: true, 0.6f);
+		Paint.Fill(new Rect(num - 560f, num4 + num5 / 2f - 0.75f, 560f, 1.5f), new Color(1f, 1f, 1f, 0.4f * num3));
+		if (trail > 0.003f)
+		{
+			Paint.Pill(new Rect(num - 560f * trail, num4, 560f * trail, num5), Spent);
+		}
+		if (level > 0f)
+		{
+			Paint.Pill(new Rect(num - 560f * level, num4, 560f * level, num5), Bone);
+		}
+		string silkText = PvpConfig.InfiniteSilk.Value ? "Seda ∞" : $"Seda {p2.Silk}/{p2.MaxSilk}";
+		string info = $"{p2.Masks}/{p2.MaxMasks}   ·   {silkText}   ·   {Records.Clock(Clock)}";
+		Paint.Text(new Rect(num - 560f, num4 + num5 + 10f, 560f, 30f), info, 22f, TextAnchor.UpperRight, new Color(1f, 1f, 1f, 0.75f), big: false, 0.6f);
 	}
 
 	private void Health()

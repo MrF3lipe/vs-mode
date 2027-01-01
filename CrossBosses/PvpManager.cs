@@ -1,8 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using GlobalEnums;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace CrossBosses;
 
@@ -12,15 +14,33 @@ internal static class PvpManager
 	private static readonly PvpInput p2Input = new PvpInput();
 	private static List<Fighter> playableP2 = new List<Fighter>();
 	private static int p2Index;
-	private static bool panelOpen;
 	private static float p1LastHitTime = -10f;
 	private static ArenaSpace currentSpace;
+	private static Coroutine? endRoutine;
 
-	public static bool Enabled => PvpConfig.Enabled != null && PvpConfig.Enabled.Value;
+	public static bool Enabled { get; private set; }
 	public static PvpFighter? P2 { get; private set; }
 	public static bool InMatch { get; private set; }
 	public static bool MatchEnded { get; private set; }
-	public static string WinnerText { get; private set; } = "";
+	public static bool P1Won { get; private set; }
+	public static string WinnerTitle { get; private set; } = "";
+	public static string WinnerSub { get; private set; } = "";
+	public static float EndedAt { get; private set; } = -99f;
+	public static bool VictoryAsks { get; private set; }
+	public static int VictoryPick { get; private set; }
+	public static float VictoryLeft { get; private set; }
+	public static float P2HealthTrail { get; private set; } = 1f;
+
+	public static string MenuControlsHint => p2Input.MenuControlsHint;
+
+	public static IReadOnlyList<Fighter> PlayableP2List
+	{
+		get
+		{
+			EnsureList();
+			return playableP2;
+		}
+	}
 
 	public static Fighter P2FighterChoice
 	{
@@ -35,7 +55,6 @@ internal static class PvpManager
 			return playableP2[p2Index];
 		}
 	}
-
 
 	internal static bool CanBeP2(Fighter f)
 	{
@@ -91,8 +110,45 @@ internal static class PvpManager
 	public static void Init(Game g)
 	{
 		game = g;
+		Enabled = false;
 		EnsureList();
 		SyncIndexFromConfig();
+	}
+
+	public static void SetTwoPlayers(bool on)
+	{
+		Enabled = on;
+		if (on)
+		{
+			EnsureList();
+			p2Input.AcquireDevice();
+		}
+		else
+		{
+			p2Input.ReleaseDevice();
+		}
+	}
+
+	public static void SetP2Fighter(Fighter f)
+	{
+		EnsureList();
+		int idx = playableP2.IndexOf(f);
+		if (idx >= 0)
+		{
+			p2Index = idx;
+			PvpConfig.P2Fighter.Value = f.Key;
+		}
+	}
+
+	public static void BeginP2Menu()
+	{
+		p2Input.AcquireDevice();
+		p2Input.ResetMenu();
+	}
+
+	public static void PollP2Menu(bool quiet, out int x, out int y, out bool yes, out bool no, out bool lot)
+	{
+		p2Input.PollMenu(quiet, out x, out y, out yes, out no, out lot);
 	}
 
 	private static void EnsureList()
@@ -113,51 +169,26 @@ internal static class PvpManager
 		EnsureList();
 		string key = PvpConfig.P2Fighter?.Value ?? "Lace";
 		int idx = playableP2.FindIndex((Fighter f) => f.Key == key);
+		if (idx < 0)
+		{
+			idx = playableP2.IndexOf(Fighters.Lace);
+		}
 		p2Index = (idx >= 0) ? idx : 0;
-	}
-
-	public static void CycleP2(int delta)
-	{
-		EnsureList();
-		p2Index = ((p2Index + delta) % playableP2.Count + playableP2.Count) % playableP2.Count;
-		PvpConfig.P2Fighter.Value = playableP2[p2Index].Key;
-		Note.Say("PvP P2: " + playableP2[p2Index].Name, 2.5f);
 	}
 
 	public static void Update()
 	{
-		if (Input.GetKeyDown(KeyCode.F7))
-		{
-			panelOpen = !panelOpen;
-			if (panelOpen && !Enabled)
-			{
-				PvpConfig.Enabled.Value = true;
-			}
-			Note.Say(Enabled ? "PvP Local: ACTIVO (F7 panel, F8 cambiar P2, F9 iniciar)" : "PvP Local: DESACTIVADO", 3f);
-		}
-
-		if (Input.GetKeyDown(KeyCode.F8))
-		{
-			CycleP2(1);
-		}
-
-		if (Input.GetKeyDown(KeyCode.F9))
-		{
-			if (MatchEnded && Game.InArena)
-			{
-				game.LeaveFight(same: true);
-			}
-			else if (Game.CanTravel())
-			{
-				PvpConfig.Enabled.Value = true;
-				panelOpen = false;
-				game.StartCoroutine(game.Begin());
-			}
-		}
-
 		if (!InMatch)
 		{
 			return;
+		}
+
+		if (P2 != null)
+		{
+			float ratio = (P2.MaxMasks > 0) ? ((float)P2.Masks / P2.MaxMasks) : 0f;
+			P2HealthTrail = (ratio > P2HealthTrail)
+				? ratio
+				: Mathf.MoveTowards(P2HealthTrail, ratio, Time.deltaTime * (0.12f + (P2HealthTrail - ratio) * 1.1f));
 		}
 
 		if (PvpConfig.InfiniteSilk.Value && PlayerData.instance != null)
@@ -192,12 +223,19 @@ internal static class PvpManager
 		{
 			return;
 		}
+		StopEndRoutine();
 		CleanupP2();
 		currentSpace = space;
 		InMatch = true;
 		MatchEnded = false;
-		WinnerText = "";
-		panelOpen = false;
+		P1Won = false;
+		VictoryAsks = false;
+		VictoryPick = 0;
+		VictoryLeft = 10f;
+		WinnerTitle = "";
+		WinnerSub = "";
+		EndedAt = -99f;
+		P2HealthTrail = 1f;
 
 		p2Input.AcquireDevice();
 
@@ -232,7 +270,7 @@ internal static class PvpManager
 		SpawnP2(room, space, f2);
 	}
 
-	private static System.Collections.IEnumerator SpawnWhenReady(string room, ArenaSpace space)
+	private static IEnumerator SpawnWhenReady(string room, ArenaSpace space)
 	{
 		float since = Time.unscaledTime;
 		while (Time.unscaledTime - since < 8f && InMatch && P2 == null)
@@ -248,7 +286,6 @@ internal static class PvpManager
 		if (InMatch && P2 == null)
 		{
 			Game.Log.LogError("[LocalPvP] Could not spawn P2: no ready costume.");
-			Note.Say("PvP: no se pudo cargar el luchador de P2.", 4f);
 		}
 	}
 
@@ -281,10 +318,10 @@ internal static class PvpManager
 			standY = groundHit.point.y + 2.5f;
 		}
 		GameObject go = costume.Stand(f2, new Vector2(p2x, standY), right: false);
-		UnityEngine.SceneManagement.Scene arena = UnityEngine.SceneManagement.SceneManager.GetSceneByName(room);
+		Scene arena = SceneManager.GetSceneByName(room);
 		if (arena.IsValid() && arena.isLoaded)
 		{
-			UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, arena);
+			SceneManager.MoveGameObjectToScene(go, arena);
 		}
 		Shell shell = go.GetComponent<Shell>();
 		PvpFighter pf = go.AddComponent<PvpFighter>();
@@ -299,9 +336,9 @@ internal static class PvpManager
 			}
 		}
 		P2 = pf;
+		P2HealthTrail = 1f;
 		Renderer? skin = go.GetComponent<Renderer>();
 		Game.Log.LogInfo($"[LocalPvP] Spawned P2 {f2.Name} at {(Vector2)go.transform.position} (wanted {p2x:F1}, floor {space.Floor:F1}) scene {go.scene.name} active {go.activeInHierarchy} renderer {(skin != null && skin.enabled)} masks {pf.MaxMasks}.");
-		Note.Say($"PvP: {Fighters.Now.Name} vs {f2.Name} — ¡A pelear!", 3.5f);
 	}
 
 	private static bool HasFloor(float x, float floor)
@@ -312,12 +349,28 @@ internal static class PvpManager
 
 	public static void OnArenaLeft()
 	{
+		StopEndRoutine();
 		InMatch = false;
 		MatchEnded = false;
-		WinnerText = "";
+		P1Won = false;
+		VictoryAsks = false;
+		WinnerTitle = "";
+		WinnerSub = "";
 		CleanupP2();
 		PvpCamera.Restore();
-		p2Input.ReleaseDevice();
+		if (!Enabled)
+		{
+			p2Input.ReleaseDevice();
+		}
+	}
+
+	private static void StopEndRoutine()
+	{
+		if (endRoutine != null && game != null)
+		{
+			game.StopCoroutine(endRoutine);
+			endRoutine = null;
+		}
 	}
 
 	private static void CleanupP2()
@@ -353,8 +406,15 @@ internal static class PvpManager
 			return;
 		}
 		MatchEnded = true;
-		WinnerText = $"¡Gana Jugador 1 ({Fighters.Now.Name})!";
-		Game.Log.LogInfo("[LocalPvP] " + WinnerText);
+		P1Won = true;
+		string p1Name = Fighters.Now.Name;
+		string p2Name = P2 != null ? P2.Fighter.Name : P2FighterChoice.Name;
+		WinnerTitle = "¡Gana Jugador 1!";
+		WinnerSub = $"{p1Name} vence a {p2Name}";
+		EndedAt = Time.unscaledTime;
+		Game.Log.LogInfo($"[LocalPvP] {WinnerTitle} ({WinnerSub})");
+		StopEndRoutine();
+		endRoutine = game.StartCoroutine(P1VictoryRoutine());
 	}
 
 	public static void OnPlayer1Defeated()
@@ -364,101 +424,94 @@ internal static class PvpManager
 			return;
 		}
 		MatchEnded = true;
+		P1Won = false;
+		string p1Name = Fighters.Now.Name;
 		string p2Name = P2 != null ? P2.Fighter.Name : P2FighterChoice.Name;
-		WinnerText = $"¡Gana Jugador 2 ({p2Name})!";
-		Game.Log.LogInfo("[LocalPvP] " + WinnerText);
+		WinnerTitle = "¡Gana Jugador 2!";
+		WinnerSub = $"{p2Name} vence a {p1Name}";
+		EndedAt = Time.unscaledTime;
+		Game.Log.LogInfo($"[LocalPvP] {WinnerTitle} ({WinnerSub})");
 	}
 
-	public static void Draw()
+	private static IEnumerator P1VictoryRoutine()
 	{
-		// In-match P2 HUD (top-right)
-		if (InMatch && P2 != null)
+		GameManager? gm = GameManager.SilentInstance;
+		PlayerData? pd = PlayerData.instance;
+		bool prevPause = pd != null && pd.disablePause;
+		bool prevInv = pd != null && pd.disableInventory;
+		if (pd != null)
 		{
-			float w = 270f;
-			float x = Screen.width - w - 18f;
-			float y = 18f;
-			GUI.Box(new Rect(x, y, w, 92f), "");
-			GUI.Label(new Rect(x + 10f, y + 6f, w - 20f, 22f), $"<b>P2: {P2.Fighter.Name}</b>");
-			string hearts = new string('♥', Mathf.Min(P2.Masks, 20)) + new string('♡', Mathf.Max(0, Mathf.Min(P2.MaxMasks, 20) - Mathf.Min(P2.Masks, 20)));
-			GUI.Label(new Rect(x + 10f, y + 28f, w - 20f, 22f), $"Vida: {P2.Masks}/{P2.MaxMasks}  {hearts}");
-			GUI.Label(new Rect(x + 10f, y + 48f, w - 20f, 20f), PvpConfig.InfiniteSilk.Value ? "Seda: ∞" : $"Seda: {P2.Silk}/{P2.MaxSilk}");
-			GUI.Label(new Rect(x + 10f, y + 68f, w - 20f, 20f), $"Entrada: {p2Input.DeviceLabel}");
+			pd.disablePause = true;
+			pd.disableInventory = true;
 		}
 
-		// Winner banner
-		if (InMatch && MatchEnded)
+		try
 		{
-			float bw = 380f;
-			float bh = 120f;
-			float bx = (Screen.width - bw) * 0.5f;
-			float by = 80f;
-			GUI.Box(new Rect(bx, by, bw, bh), "");
-			GUI.Label(new Rect(bx + 16f, by + 16f, bw - 32f, 34f), $"<size=20><b>{WinnerText}</b></size>");
-			if (GUI.Button(new Rect(bx + 20f, by + 64f, 160f, 36f), "Revancha (F9)"))
+			if (gm != null)
 			{
-				game.LeaveFight(same: true);
+				gm.StartCoroutine(gm.FreezeMoment(0f, 0.35f, 0.8f, 0.08f));
 			}
-			if (GUI.Button(new Rect(bx + 200f, by + 64f, 160f, 36f), "Salir"))
+			if (GameCameras.instance != null && GameCameras.instance.cameraShakeFSM != null)
 			{
-				game.ReturnHome("pvp ended");
+				GameCameras.instance.cameraShakeFSM.SendEvent("BigShake");
 			}
+			game.Music.Silence();
+		}
+		catch
+		{
 		}
 
-		// Config panel (F7)
-		if (!panelOpen)
+		float told = Time.unscaledTime;
+		VictoryPick = 0;
+		VictoryLeft = 10f;
+		VictoryAsks = true;
+		p2Input.ResetMenu();
+
+		while (InMatch && !game.Leaving && (gm == null || !gm.IsInSceneTransition))
 		{
-			return;
-		}
-		float pw = 360f;
-		float ph = 310f;
-		float px = 20f;
-		float py = 20f;
-		GUI.Box(new Rect(px, py, pw, ph), "VS Mode · PvP Local (F7 cerrar)");
+			float elapsed = Time.unscaledTime - told;
+			VictoryLeft = 10f - elapsed;
+			bool quiet = elapsed < 0.75f;
+			Pad.Look(quiet);
+			p2Input.PollMenu(quiet, out int p2x, out _, out bool p2yes, out bool p2no, out _);
 
-		float row = py + 32f;
-		if (GUI.Button(new Rect(px + 14f, row, pw - 28f, 28f), Enabled ? "PvP Local: ACTIVADO" : "PvP Local: DESACTIVADO"))
-		{
-			PvpConfig.Enabled.Value = !Enabled;
-		}
-		row += 36f;
-
-		GUI.Label(new Rect(px + 14f, row + 4f, 120f, 24f), "Luchador P2:");
-		if (GUI.Button(new Rect(px + 130f, row, 32f, 26f), "<")) CycleP2(-1);
-		GUI.Label(new Rect(px + 168f, row + 4f, 134f, 24f), P2FighterChoice.Name);
-		if (GUI.Button(new Rect(px + 310f, row, 32f, 26f), ">")) CycleP2(1);
-		row += 34f;
-
-		GUI.Label(new Rect(px + 14f, row + 4f, 140f, 24f), $"Máscaras P1: {PvpConfig.P1Masks.Value}");
-		if (GUI.Button(new Rect(px + 160f, row, 32f, 24f), "-")) PvpConfig.P1Masks.Value = Mathf.Max(1, PvpConfig.P1Masks.Value - 1);
-		if (GUI.Button(new Rect(px + 196f, row, 32f, 24f), "+")) PvpConfig.P1Masks.Value = Mathf.Min(30, PvpConfig.P1Masks.Value + 1);
-		row += 30f;
-
-		GUI.Label(new Rect(px + 14f, row + 4f, 140f, 24f), $"Máscaras P2: {PvpConfig.P2Masks.Value}");
-		if (GUI.Button(new Rect(px + 160f, row, 32f, 24f), "-")) PvpConfig.P2Masks.Value = Mathf.Max(1, PvpConfig.P2Masks.Value - 1);
-		if (GUI.Button(new Rect(px + 196f, row, 32f, 24f), "+")) PvpConfig.P2Masks.Value = Mathf.Min(30, PvpConfig.P2Masks.Value + 1);
-		row += 32f;
-
-		if (GUI.Button(new Rect(px + 14f, row, pw - 28f, 26f), PvpConfig.InfiniteSilk.Value ? "Seda infinita: SÍ" : "Seda infinita: NO"))
-		{
-			PvpConfig.InfiniteSilk.Value = !PvpConfig.InfiniteSilk.Value;
-		}
-		row += 34f;
-
-		GUI.Label(new Rect(px + 14f, row, pw - 28f, 40f), $"Entrada P2: {p2Input.DeviceLabel}");
-		row += 42f;
-
-		if (GUI.Button(new Rect(px + 14f, row, pw - 28f, 34f), "Iniciar duelo PvP ahora (F9)"))
-		{
-			PvpConfig.Enabled.Value = true;
-			panelOpen = false;
-			if (Game.CanTravel())
+			if (!quiet)
 			{
-				game.StartCoroutine(game.Begin());
+				if (Pad.X != 0 || p2x != 0)
+				{
+					VictoryPick = 1 - VictoryPick;
+					Paint.SoundMove();
+				}
+				if (Pad.Yes || p2yes)
+				{
+					Paint.SoundYes();
+					break;
+				}
+				if (Pad.No || p2no)
+				{
+					VictoryPick = 1;
+					Paint.SoundNo();
+					break;
+				}
 			}
-			else
+
+			if (elapsed > 10f)
 			{
-				Note.Say("Ponte de pie en la sala de espera para iniciar el duelo.", 3f);
+				break;
 			}
+			yield return null;
+		}
+
+		VictoryAsks = false;
+		if (pd != null)
+		{
+			pd.disablePause = prevPause;
+			pd.disableInventory = prevInv;
+		}
+		endRoutine = null;
+		if (InMatch && !game.Leaving)
+		{
+			game.LeaveFight(same: VictoryPick == 0);
 		}
 	}
 }

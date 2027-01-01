@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using InControl;
 using UnityEngine;
 
@@ -14,6 +13,9 @@ internal sealed class PvpInput
 	private float skillBuffered = -10f;
 	private float bindBuffered = -10f;
 
+	private Vector2Int menuHeld;
+	private float menuNext;
+
 	private const float BufferWindow = 0.22f;
 
 	public float MoveX { get; private set; }
@@ -25,15 +27,17 @@ internal sealed class PvpInput
 	public bool QuickSkillHeld { get; private set; }
 	public InputDevice? Device => excludedDevice;
 
-	public string DeviceLabel
+	public bool HasController => excludedDevice != null && excludedDevice != InputDevice.Null && excludedDevice.IsAttached;
+
+	public string MenuControlsHint
 	{
 		get
 		{
-			if (excludedDevice != null && excludedDevice != InputDevice.Null && excludedDevice.IsAttached)
+			if (HasController && excludedDevice != null)
 			{
-				return excludedDevice.Name + (PvpConfig.P2KeyboardFallback.Value ? " + Teclado P2" : "");
+				return $"P2 ({excludedDevice.Name}): Stick/Cruceta mover · A/X elegir · B volver · En pelea: A saltar, X atacar, B habilidad, RB/RT dash, Y curar";
 			}
-			return PvpConfig.P2KeyboardFallback.Value ? "Teclado P2 (J/L, RShift, U/O/P/H/Y)" : "Sin mando conectado";
+			return "P2 (Teclado o Mando): J/L/I/K mover · U o Shift der. elegir · En pelea: Shift der. saltar, U atacar, O dash, P hab., H hab. rápida, Y curar";
 		}
 	}
 
@@ -68,6 +72,13 @@ internal sealed class PvpInput
 			}
 			excludedDevice = null;
 		}
+		menuHeld = Vector2Int.zero;
+	}
+
+	public void ResetMenu()
+	{
+		menuHeld = Vector2Int.zero;
+		menuNext = Time.unscaledTime + 0.25f;
 	}
 
 	private static InputDevice? FindController()
@@ -95,6 +106,77 @@ internal sealed class PvpInput
 			}
 		}
 		return null;
+	}
+
+	public void PollMenu(bool quiet, out int x, out int y, out bool yes, out bool no, out bool lot)
+	{
+		AcquireDevice();
+		x = 0;
+		y = 0;
+		yes = false;
+		no = false;
+		lot = false;
+
+		InputDevice? d = excludedDevice;
+		bool hasPad = d != null && d != InputDevice.Null && d.IsAttached;
+		bool kb = PvpConfig.P2KeyboardFallback.Value;
+
+		int dirX = 0;
+		int dirY = 0;
+		if (hasPad && d != null)
+		{
+			if (d.LeftStickX.Value > 0.45f || d.DPadRight.IsPressed) dirX = 1;
+			else if (d.LeftStickX.Value < -0.45f || d.DPadLeft.IsPressed) dirX = -1;
+
+			if (d.LeftStickY.Value < -0.45f || d.DPadDown.IsPressed) dirY = 1;
+			else if (d.LeftStickY.Value > 0.45f || d.DPadUp.IsPressed) dirY = -1;
+		}
+		if (kb)
+		{
+			if (Input.GetKey(KeyCode.L) || Input.GetKey(KeyCode.Keypad6)) dirX = 1;
+			else if (Input.GetKey(KeyCode.J) || Input.GetKey(KeyCode.Keypad4)) dirX = -1;
+
+			if (Input.GetKey(KeyCode.K) || Input.GetKey(KeyCode.Keypad2)) dirY = 1;
+			else if (Input.GetKey(KeyCode.I) || Input.GetKey(KeyCode.Keypad8)) dirY = -1;
+		}
+
+		Vector2Int v = new Vector2Int(dirX, dirY);
+		if (v != menuHeld)
+		{
+			if (v.x != menuHeld.x) x = v.x;
+			if (v.y != menuHeld.y) y = v.y;
+			menuHeld = v;
+			menuNext = Time.unscaledTime + 0.28f;
+		}
+		else if (v != Vector2Int.zero && Time.unscaledTime > menuNext)
+		{
+			x = v.x;
+			y = v.y;
+			menuNext = Time.unscaledTime + 0.075f;
+		}
+
+		if (quiet)
+		{
+			return;
+		}
+
+		if (hasPad && d != null)
+		{
+			if (d.Action1.WasPressed || d.Action3.WasPressed) yes = true;
+			if (d.Action2.WasPressed) no = true;
+			if (d.Action4.WasPressed) lot = true;
+		}
+		if (kb)
+		{
+			if (Input.GetKeyDown(KeyCode.U) || Input.GetKeyDown(KeyCode.RightShift) || Input.GetKeyDown(KeyCode.Keypad0) || Input.GetKeyDown(KeyCode.Keypad1))
+			{
+				yes = true;
+			}
+			if (Input.GetKeyDown(KeyCode.O) || Input.GetKeyDown(KeyCode.Keypad3))
+			{
+				no = true;
+			}
+		}
 	}
 
 	public void Poll()

@@ -106,6 +106,21 @@ internal static class Hall
 		});
 	}
 
+	public static void Hero2(Fighter who, float inside, float light, float since, float locked)
+	{
+		float x = Cx + 590f;
+		Flare(x, locked);
+		float b = 0.45f + 0.55f * light;
+		Paint.Through(inside, 0f, () =>
+		{
+			Fighters.Draw(new Rect(x - 330f, 46f, 660f, 560f), who, new Color(b, b, b * 1.02f, 1f), locked, facingLeft: true);
+		});
+		names.Add(() =>
+		{
+			Name(who.Name, "Jugador 2 · " + who.Line, right: true, inside, 0.6f + 0.4f * light, since);
+		});
+	}
+
 	public static void Foes(string first, string second, float in1, float in2, float seen, float since1, float since2, float locked1, float locked2)
 	{
 		if (first == "")

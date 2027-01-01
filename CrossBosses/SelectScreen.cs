@@ -9,7 +9,9 @@ internal class SelectScreen
 {
 	internal enum Step
 	{
+		Mode,
 		Fighter,
+		Fighter2,
 		Support,
 		Opponent,
 		Second,
@@ -101,6 +103,8 @@ internal class SelectScreen
 
 	private Fighter shown = Fighters.Hornet;
 
+	private Fighter shown2 = Fighters.Lace;
+
 	private string foe = "";
 
 	private string other = "";
@@ -150,6 +154,8 @@ internal class SelectScreen
 	private int picked;
 
 	private float lockedWho = -9f;
+
+	private float lockedWho2 = -9f;
 
 	private float lockedFoe = -9f;
 
@@ -203,6 +209,8 @@ internal class SelectScreen
 
 	private string seenWho = "";
 
+	private string seenWho2 = "";
+
 	private string seenOther = "";
 
 	private string seenArena = "-";
@@ -212,6 +220,8 @@ internal class SelectScreen
 	private float foeAt;
 
 	private float whoAt;
+
+	private float who2At;
 
 	private float otherAt;
 
@@ -309,7 +319,7 @@ internal class SelectScreen
 		return num;
 	}
 
-	public void Show(Step where = Step.Fighter)
+	public void Show(Step where = Step.Mode)
 	{
 		if (!Open && release == 0f)
 		{
@@ -328,7 +338,7 @@ internal class SelectScreen
 		rules = null;
 		roll = null;
 		lucky = (aside = false);
-		lockedWho = (lockedFoe = (lockedOther = (lockedArena = -9f)));
+		lockedWho = (lockedWho2 = (lockedFoe = (lockedOther = (lockedArena = -9f))));
 		PlayerData.instance.disablePause = (PlayerData.instance.disableInventory = true);
 		Go(where);
 	}
@@ -346,7 +356,21 @@ internal class SelectScreen
 		other = Guest.Arrange(foe, Guest.Second.Value).Second;
 		arena = (Fits(Arenas.Choice) ? Arenas.Choice : "");
 		shown = Fighters.Chosen;
+		shown2 = PvpManager.P2FighterChoice;
 		page = Mathf.Max(0, Array.FindIndex(Pages, (string[] p) => Enumerable.Contains(p, foe)));
+	}
+
+
+	private void EnsurePvpArena()
+	{
+		string[] valid = Arenas.All.Select(((string Key, string Name) a) => a.Key).Where(Game.Offers).ToArray();
+		if (valid.Length > 0 && !valid.Contains(foe))
+		{
+			string def = valid.Contains("SS_Lace") ? "SS_Lace" : valid[0];
+			game.Opponent = (foe = def);
+		}
+		Guest.Second.Value = (other = "");
+		Arenas.Choice = (arena = "");
 	}
 
 	private bool Fits(string place)
@@ -416,18 +440,80 @@ internal class SelectScreen
 		}
 		switch (to)
 		{
+		case Step.Mode:
+		{
+			Spot m1 = null!;
+			m1 = new Spot
+			{
+				Box = new Rect(width / 2f - 450f, 760f, 400f, 92f),
+				Word = 140f,
+				Off = true,
+				Hint = () => "Pelea contra los jefes de VS Mode",
+				Yes = () =>
+				{
+					PvpManager.SetTwoPlayers(false);
+					Go(Step.Fighter, 1);
+				},
+				Draw = (Rect r, float on) =>
+				{
+					m1.Word = Paint.Wide("1 Jugador", 54f, big: true) / 2f;
+					Paint.Write(r, "1 Jugador", 54f + 4f * on, TextAnchor.MiddleCenter, 0.72f + 0.28f * on, big: true);
+				}
+			};
+			spots.Add(m1);
+			Spot m2 = null!;
+			m2 = new Spot
+			{
+				Box = new Rect(width / 2f + 50f, 760f, 400f, 92f),
+				Word = 155f,
+				Off = true,
+				Hint = () => "Duelo local: Jugador 1 contra Jugador 2",
+				Yes = () =>
+				{
+					PvpManager.SetTwoPlayers(true);
+					EnsurePvpArena();
+					Go(Step.Fighter, 1);
+				},
+				Draw = (Rect r, float on) =>
+				{
+					m2.Word = Paint.Wide("2 Jugadores", 54f, big: true) / 2f;
+					Paint.Write(r, "2 Jugadores", 54f + 4f * on, TextAnchor.MiddleCenter, 0.72f + 0.28f * on, big: true);
+				}
+			};
+			spots.Add(m2);
+			Row(970f, (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), ("Leave", "Back to the title screen", Leave));
+			at = PvpManager.Enabled ? 1 : 0;
+			break;
+		}
 		case Step.Fighter:
 		{
 			Fighter[] here = Fighters.All.Where((Fighter f) => f.Here || f == Fighters.Knight).ToArray();
 			Grid(here.Length + 1, Two(here.Length + 1), 122f, 118f, 716f, (int i, Rect box) =>
 			{
-				Spot result = ((i < here.Length) ? ((!here[i].Here) ? Away(box, here[i], KnightMod.Why) : Person(box, here[i])) : Lots(box, "Any fighter"));
+				Spot result = ((i < here.Length) ? ((!here[i].Here) ? Away(box, here[i], KnightMod.Why) : Person(box, here[i])) : Lots(box, PvpManager.Enabled ? "Luchador al azar" : "Any fighter"));
 				return result;
 			});
-			Row(970f, ("Any match", "Fighter, allies, boss and arena at random", Any), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear(), ("Practice", "Try your fighter by the bench. Pause to come back", Practice), ("Leave", "Back to the title screen", Leave));
-			List<Spot> list2 = spots;
-			list2[list2.Count - 3].Hint = () => Wears(shown);
+			if (PvpManager.Enabled)
+			{
+				Row(970f, (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear(), ("Cambiar modo", "Elegir 1 o 2 jugadores", () => Go(Step.Mode, -1)), ("Leave", "Back to the title screen", Leave));
+				List<Spot> list2 = spots;
+				list2[list2.Count - 3].Hint = () => Wears(shown);
+			}
+			else
+			{
+				Row(970f, ("Any match", "Fighter, allies, boss and arena at random", Any), (RulesName, "Attuned, Ascended or Radiant, and what you bring", OpenRules), Gear(), ("Practice", "Try your fighter by the bench. Pause to come back", Practice), ("Leave", "Back to the title screen", Leave));
+				List<Spot> list2 = spots;
+				list2[list2.Count - 3].Hint = () => Wears(shown);
+			}
 			at = Mathf.Max(0, Array.IndexOf(here, shown));
+			break;
+		}
+		case Step.Fighter2:
+		{
+			PvpManager.BeginP2Menu();
+			Fighter[] here2 = PvpManager.PlayableP2List.ToArray();
+			Grid(here2.Length + 1, Two(here2.Length + 1), 122f, 118f, 716f, (int i, Rect box) => (i < here2.Length) ? Person2(box, here2[i]) : Lots(box, "Luchador al azar para P2"));
+			at = Mathf.Max(0, Array.IndexOf(here2, shown2));
 			break;
 		}
 		case Step.Support:
@@ -481,12 +567,21 @@ internal class SelectScreen
 		}
 		case Step.Arena:
 		{
-			string home = Guest.Arrange(foe, other).Host;
-			string[] keys2 = (from k in Arenas.For(foe, other)
-				where k != home
-				select k).OrderBy(Rank).Prepend(home).ToArray();
-			Grid(keys2.Length + 1, 8, 172f, (keys2.Length > 23) ? 84 : 100, 700f, (int i, Rect box) => (i >= keys2.Length) ? Lots(box, "Any arena", card: true) : Ground_(box, keys2[i], i == 0), gaps: false);
-			at = ((!(arena == "")) ? Mathf.Max(0, Array.IndexOf(keys2, arena)) : 0);
+			if (PvpManager.Enabled)
+			{
+				string[] keys2 = Arenas.All.Select(((string Key, string Name) a) => a.Key).Where(Game.Offers).ToArray();
+				Grid(keys2.Length + 1, 8, 172f, (keys2.Length > 23) ? 84 : 100, 700f, (int i, Rect box) => (i >= keys2.Length) ? Lots(box, "Arena al azar", card: true) : GroundPvp(box, keys2[i]), gaps: false);
+				at = Mathf.Max(0, Array.IndexOf(keys2, foe));
+			}
+			else
+			{
+				string home = Guest.Arrange(foe, other).Host;
+				string[] keys2 = (from k in Arenas.For(foe, other)
+					where k != home
+					select k).OrderBy(Rank).Prepend(home).ToArray();
+				Grid(keys2.Length + 1, 8, 172f, (keys2.Length > 23) ? 84 : 100, 700f, (int i, Rect box) => (i >= keys2.Length) ? Lots(box, "Any arena", card: true) : Ground_(box, keys2[i], i == 0), gaps: false);
+				at = ((!(arena == "")) ? Mathf.Max(0, Array.IndexOf(keys2, arena)) : 0);
+			}
 			break;
 		}
 		default:
@@ -506,22 +601,25 @@ internal class SelectScreen
 					Paint.Write(r, "Fight", 80f + 4f * on, TextAnchor.MiddleCenter, 1f, big: true);
 				}
 			});
-			List<AllyCalls.Slot> team = game.Allies.Team;
-			int num = Mathf.Min(team.Count + 1, 3);
-			Rect rect = Hall.Ally(0);
-			Above(new Rect(rect.x - 12f, rect.y - 12f, rect.width + 24f, Hall.Ally(num - 1).yMax - rect.y + 24f), "Allies", () => (team.Count != 0) ? string.Join(", ", team.Select((AllyCalls.Slot s) => s.Who.Name)) : $"Up to {3}, called during the fight", () =>
+			if (!PvpManager.Enabled)
 			{
-				aside = true;
-				Go(Step.Support, 1);
-			}, (Rect _, float on) =>
-			{
-				Hall.Label("Allies", right: false, on);
-				if (team.Count < 3)
+				List<AllyCalls.Slot> team = game.Allies.Team;
+				int num = Mathf.Min(team.Count + 1, 3);
+				Rect rect = Hall.Ally(0);
+				Above(new Rect(rect.x - 12f, rect.y - 12f, rect.width + 24f, Hall.Ally(num - 1).yMax - rect.y + 24f), "Allies", () => (team.Count != 0) ? string.Join(", ", team.Select((AllyCalls.Slot s) => s.Who.Name)) : $"Up to {3}, called during the fight", () =>
 				{
-					Free(Hall.Ally(team.Count), on, Gold);
-				}
-			});
-			if (Placed)
+					aside = true;
+					Go(Step.Support, 1);
+				}, (Rect _, float on) =>
+				{
+					Hall.Label("Allies", right: false, on);
+					if (team.Count < 3)
+					{
+						Free(Hall.Ally(team.Count), on, Gold);
+					}
+				});
+			}
+			if (PvpManager.Enabled || Placed)
 			{
 				string place = Arenas.Name(Plan.Host);
 				float half = Hall.Wide(place) / 2f;
@@ -539,7 +637,7 @@ internal class SelectScreen
 				List<Spot> list = spots;
 				list[list.Count - 1].Word = half;
 			}
-			if (Paired)
+			if (!PvpManager.Enabled && Paired)
 			{
 				Rect place2 = Hall.Second;
 				Above(new Rect(place2.x - 12f, place2.y - 12f, place2.width + 24f, place2.height + 24f), (other == "") ? "Second opponent" : Game.Title(other), () => (!(other == "")) ? "Somebody else, or nobody" : "Somebody who fights at their side", () =>
@@ -761,7 +859,7 @@ internal class SelectScreen
 				Lock(ref lockedWho);
 				game.Choose(f);
 				aside = false;
-				Go(Step.Support, 1);
+				Go(PvpManager.Enabled ? Step.Fighter2 : Step.Support, 1);
 			},
 			Draw = (Rect r, float on) =>
 			{
@@ -770,6 +868,80 @@ internal class SelectScreen
 					Fighters.Face(f);
 				}
 				Round(r, Picture(f), on, Red, on, null, mirror: true);
+			}
+		};
+	}
+
+
+	private Spot Person2(Rect box, Fighter f)
+	{
+		return new Spot
+		{
+			Box = box,
+			Key = f.Key,
+			Hint = () => "",
+			Yes = () =>
+			{
+				Lock(ref lockedWho2);
+				shown2 = f;
+				PvpManager.SetP2Fighter(f);
+				EnsurePvpArena();
+				Go(Step.Ready, 1);
+			},
+			Draw = (Rect r, float on) =>
+			{
+				if (f.Picture == "" || f.Slumped)
+				{
+					Fighters.Face(f);
+				}
+				Round(r, Picture(f), on, Blue, on, null, mirror: false);
+			}
+		};
+	}
+
+	private Spot GroundPvp(Rect box, string key)
+	{
+		return new Spot
+		{
+			Box = box,
+			Key = key,
+			Hint = () => Arenas.Name(key),
+			Yes = () =>
+			{
+				Lock(ref lockedArena);
+				game.Opponent = (foe = key);
+				Guest.Second.Value = (other = "");
+				Arenas.Choice = (arena = "");
+				Go(Step.Ready, -1);
+			},
+			Draw = (Rect r, float on) =>
+			{
+				Rect b = new Rect(r.x + 4f, r.y + 3f, r.width - 8f, r.height - 6f);
+				if (on > 0.01f)
+				{
+					Paint.PieceIn("light_effect_v02", new Rect(b.x - 70f, b.y - 60f, b.width + 140f, b.height + 120f), new Color(1f, 1f, 1f, 0.6f * on));
+				}
+				Paint.Fill(b, new Color(0.03f, 0.03f, 0.05f));
+				Texture2D texture2D = Arenas.Picture(key);
+				if ((object)texture2D != null)
+				{
+					Paint.Cut(b, texture2D, Shade(on), mirror: false, 0f, 0f);
+				}
+				else
+				{
+					Color c = Alpha(Plain_, 0.45f + 0.4f * on);
+					Paint.Fill(new Rect(b.x, b.y, b.width, 1.5f), c);
+					Paint.Fill(new Rect(b.x, b.yMax - 1.5f, b.width, 1.5f), c);
+					Paint.Fill(new Rect(b.x, b.y, 1.5f, b.height), c);
+					Paint.Fill(new Rect(b.xMax - 1.5f, b.y, 1.5f, b.height), c);
+					string[] array = Halves(Arenas.Name(key));
+					float num = array.Min((string l) => Paint.Fit(l, 23f, b.width - 16f));
+					float num2 = num * 1.15f;
+					for (int num3 = 0; num3 < array.Length; num3++)
+					{
+						Paint.Write(new Rect(b.x, b.center.y + ((float)num3 - (float)array.Length / 2f) * num2, b.width, num2), array[num3], num, TextAnchor.MiddleCenter, 0.75f + 0.25f * on, big: true);
+					}
+				}
 			}
 		};
 	}
@@ -1057,6 +1229,18 @@ internal class SelectScreen
 	{
 		if (step == Step.Ready)
 		{
+			if (PvpManager.Enabled)
+			{
+				string[] valid = Arenas.All.Select(((string Key, string Name) a) => a.Key).Where(Game.Offers).ToArray();
+				if (valid.Length > 0)
+				{
+					game.Opponent = (foe = valid[dice.Next(valid.Length)]);
+					Guest.Second.Value = (other = "");
+					Arenas.Choice = (arena = "");
+					Paint.SoundYes();
+				}
+				return;
+			}
 			Any();
 			return;
 		}
@@ -1469,6 +1653,15 @@ internal class SelectScreen
 		}
 		bool flag = Time.unscaledTime < opened + 0.45f;
 		Pad.Look(flag);
+		if (rules == null && PvpManager.Enabled && (step == Step.Fighter2 || step == Step.Ready || step == Step.Arena))
+		{
+			PvpManager.PollP2Menu(flag, out int p2x, out int p2y, out bool p2yes, out bool p2no, out bool p2lot);
+			if (Pad.X == 0 && p2x != 0) Pad.X = p2x;
+			if (Pad.Y == 0 && p2y != 0) Pad.Y = p2y;
+			if (p2yes) Pad.Yes = true;
+			if (p2no) Pad.No = true;
+			if (p2lot) Pad.Lot = true;
+		}
 		if (flag)
 		{
 			return;
@@ -1751,6 +1944,15 @@ internal class SelectScreen
 				return;
 			}
 		}
+		if (step == Step.Fighter2)
+		{
+			Fighter fighter2 = PvpManager.PlayableP2List.FirstOrDefault((Fighter f) => f.Key == key);
+			if (fighter2 != null)
+			{
+				shown2 = fighter2;
+				return;
+			}
+		}
 		if (step == Step.Opponent)
 		{
 			foe = key;
@@ -1761,7 +1963,15 @@ internal class SelectScreen
 		}
 		else if (step == Step.Arena)
 		{
-			arena = ((key == Guest.Arrange(foe, other).Host) ? "" : key);
+			if (PvpManager.Enabled)
+			{
+				foe = key;
+				arena = "";
+			}
+			else
+			{
+				arena = ((key == Guest.Arrange(foe, other).Host) ? "" : key);
+			}
 		}
 	}
 
@@ -1826,7 +2036,7 @@ internal class SelectScreen
 		int num;
 		switch (step)
 		{
-		case Step.Fighter:
+		case Step.Mode:
 		{
 			int num2 = spots.Count - 1;
 			if (at == num2 || !Versus.On)
@@ -1839,6 +2049,12 @@ internal class SelectScreen
 			}
 			return;
 		}
+		case Step.Fighter:
+			Go(Step.Mode, -1);
+			return;
+		case Step.Fighter2:
+			Go(Step.Fighter, -1);
+			return;
 		case Step.Support:
 			num = ((!aside) ? 1 : 0);
 			break;
@@ -1853,7 +2069,7 @@ internal class SelectScreen
 		}
 		Go(step switch
 		{
-			Step.Ready => Step.Opponent, 
+			Step.Ready => PvpManager.Enabled ? Step.Fighter2 : Step.Opponent, 
 			Step.Opponent => Step.Support, 
 			_ => (!flag) ? Step.Ready : Step.Fighter, 
 		}, -1);
@@ -1900,36 +2116,55 @@ internal class SelectScreen
 			seenWho = shown.Key;
 			whoAt = unscaledTime;
 		}
+		if (seenWho2 != shown2.Key)
+		{
+			seenWho2 = shown2.Key;
+			who2At = unscaledTime;
+		}
 		if (seenOther != other)
 		{
 			seenOther = other;
 			otherAt = unscaledTime;
 		}
-		string text = ((Early || this.step == Step.Opponent) ? "" : Plan.Host);
+		bool preview2P = (this.step == Step.Mode) ? (at == 1) : PvpManager.Enabled;
+		bool showArena = (this.step == Step.Ready || this.step == Step.Arena || this.step == Step.Second || (this.step == Step.Support && aside));
+		string text = showArena ? Plan.Host : "";
 		if (seenArena != text)
 		{
 			seenArena = text;
 			arenaAt = unscaledTime;
 		}
 		Texture2D texture2D = ((text == "") ? null : Arenas.Picture(text));
-		Step step = this.step;
-		bool flag = (uint)step <= 1u;
-		bool flag2 = flag;
-		float num = dimMine.To((flag2 || this.step == Step.Ready) ? 1f : 0.62f, 10f);
-		Glide glide = dimTheirs;
+		bool mineBright = (this.step == Step.Mode || this.step == Step.Fighter || this.step == Step.Support || this.step == Step.Ready);
+		float num = dimMine.To(mineBright ? 1f : 0.62f, 10f);
 		float to;
-		if (Early)
+		if (this.step == Step.Mode)
+		{
+			to = 0.85f;
+		}
+		else if (this.step == Step.Fighter || (this.step == Step.Support && !aside))
 		{
 			to = 0f;
 		}
+		else if (this.step == Step.Support)
+		{
+			to = 0.5f;
+		}
 		else
 		{
-			to = (flag2 ? 0.5f : 1f);
+			to = 1f;
 		}
-		float num2 = glide.To(to, 10f);
-		float visible = team.To((this.step != Step.Fighter) ? 1 : 0, 10f);
+		float num2 = dimTheirs.To(to, 10f);
+		float visible = team.To((!preview2P && this.step != Step.Mode && this.step != Step.Fighter) ? 1 : 0, 10f);
 		Hall.Back(shown.Colour, num, num2, texture2D, view.To(((bool)texture2D) ? 1 : 0, 7f) * Settle(Since(arenaAt, 0.35f)));
-		Hall.Foes(second: (Early || this.step == Step.Opponent) ? "" : other, first: foe, in1: Settle(Since(foeAt, 0.25f)), in2: Settle(Since(otherAt, 0.25f)), seen: num2, since1: unscaledTime - foeAt, since2: unscaledTime - otherAt, locked1: unscaledTime - lockedFoe, locked2: unscaledTime - lockedOther);
+		if (preview2P)
+		{
+			Hall.Hero2(shown2, Settle(Since(who2At, 0.25f)) * num2, num2, unscaledTime - who2At, unscaledTime - lockedWho2);
+		}
+		else
+		{
+			Hall.Foes(second: (Early || this.step == Step.Mode || this.step == Step.Opponent) ? "" : other, first: foe, in1: Settle(Since(foeAt, 0.25f)), in2: Settle(Since(otherAt, 0.25f)), seen: num2, since1: unscaledTime - foeAt, since2: unscaledTime - otherAt, locked1: unscaledTime - lockedFoe, locked2: unscaledTime - lockedOther);
+		}
 		Hall.Hero(shown, Settle(Since(whoAt, 0.25f)), num, unscaledTime - whoAt, unscaledTime - lockedWho);
 		Hall.Names();
 		Paint.Through(visible, 0f, () =>
@@ -1969,8 +2204,15 @@ internal class SelectScreen
 		{
 			Page(this.step, spots, page, live: true);
 		});
-		Paint.Write(new Rect(78f + Paint.Key(78f, 1006f, "Esc", 0.9f) + 14f, 986f, 300f, 40f), (this.step == Step.Fighter) ? "Leave" : "Back", 26f, TextAnchor.MiddleLeft, 0.9f);
-		Paint.Write(new Rect(78f + Paint.Key(78f, 956f, "R", 0.9f) + 14f, 936f, 300f, 40f), (this.step == Step.Ready) ? "Any match" : "Random", 26f, TextAnchor.MiddleLeft, 0.9f);
+		Paint.Write(new Rect(78f + Paint.Key(78f, 1006f, "Esc", 0.9f) + 14f, 986f, 300f, 40f), (this.step == Step.Mode) ? "Leave" : "Back", 26f, TextAnchor.MiddleLeft, 0.9f);
+		if (this.step != Step.Mode)
+		{
+			Paint.Write(new Rect(78f + Paint.Key(78f, 956f, "R", 0.9f) + 14f, 936f, 300f, 40f), (this.step == Step.Ready && !PvpManager.Enabled) ? "Any match" : "Random", 26f, TextAnchor.MiddleLeft, 0.9f);
+		}
+		if (this.step == Step.Fighter2)
+		{
+			Paint.Write(new Rect(cx - 560f, 968f, 1120f, 38f), PvpManager.MenuControlsHint, Paint.Fit(PvpManager.MenuControlsHint, 22f, 1100f), TextAnchor.MiddleCenter, 0.78f);
+		}
 		if (this.step == Step.Support)
 		{
 			for (int num5 = 0; num5 < 3; num5++)
@@ -1996,19 +2238,23 @@ internal class SelectScreen
 	{
 		string title = step switch
 		{
-			Step.Fighter => "Choose your fighter", 
+			Step.Mode => "VS Mode", 
+			Step.Fighter => PvpManager.Enabled ? "Jugador 1 · Elige tu luchador" : "Choose your fighter", 
+			Step.Fighter2 => "Jugador 2 · Elige tu luchador", 
 			Step.Support => "Choose your allies", 
 			Step.Opponent => "Choose your opponent", 
 			Step.Second => "One more opponent?", 
-			Step.Arena => "Choose the arena", 
-			_ => "Ready?", 
+			Step.Arena => PvpManager.Enabled ? "Elige la arena" : "Choose the arena", 
+			_ => PvpManager.Enabled ? "¿Listos?" : "Ready?", 
 		};
 		Paint.Through(Since(turned, 0.3f), 0f, () =>
 		{
 			Paint.Write(new Rect(cx - 600f, 26f, 1200f, 70f), title, 56f, TextAnchor.MiddleCenter, 1f, big: true);
 			Paint.Grow("Warning_Fleur", now - turned, cx, 122f, 0.7f, Color.white);
 		});
-		int num = ((step != Step.Fighter) ? (Early ? 1 : ((step == Step.Opponent) ? 2 : 3)) : 0);
+		int num = PvpManager.Enabled
+			? (step switch { Step.Mode => 0, Step.Fighter => 1, Step.Fighter2 => 2, _ => 3 })
+			: ((step == Step.Mode || step == Step.Fighter) ? 0 : (Early ? 1 : ((step == Step.Opponent) ? 2 : 3)));
 		for (int num2 = 0; num2 < 4; num2++)
 		{
 			float num3 = cx + ((float)num2 - 1.5f) * 30f;
